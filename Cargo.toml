@@ -1,0 +1,15 @@
+[package]
+name = "md2pdf"
+version = "0.1.0"
+edition = "2021"
+description = "Zero-dependency Markdown to clean, single-page, metadata-free PDF"
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+lopdf = "0.34"
+pulldown-cmark = "0.12"
+typst-as-lib = "0.18"
+typst-assets = { version = "0.15", features = ["fonts"] }
+typst-pdf = "0.15"
