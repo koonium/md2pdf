@@ -1,13 +1,36 @@
-use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use std::collections::{HashMap, HashSet};
+
+use pulldown_cmark::{
+    Alignment, BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
+};
 
 enum ListKind {
     Bullet,
     Ordered(Option<u64>),
 }
 
+struct ListItem {
+    task: Option<bool>,
+    content: String,
+}
+
 enum Container {
-    Item(String),
-    BlockQuote(String),
+    List {
+        kind: ListKind,
+        items: Vec<ListItem>,
+    },
+    Item {
+        task: Option<bool>,
+        buf: String,
+    },
+    BlockQuote {
+        kind: Option<BlockQuoteKind>,
+        buf: String,
+    },
+    FootnoteDef {
+        label: String,
+        buf: String,
+    },
 }
 
 struct TableState {
@@ -24,28 +47,132 @@ struct ImageState {
     alt: String,
 }
 
-pub fn convert(markdown: &str) -> String {
-    let markdown = markdown.strip_prefix('\u{FEFF}').unwrap_or(markdown);
+struct DocMeta {
+    heading_slugs: HashMap<String, usize>,
+    defined_footnotes: HashSet<String>,
+}
 
+fn parser_options() -> Options {
     let mut opts = Options::empty();
     opts.insert(Options::ENABLE_TABLES);
     opts.insert(Options::ENABLE_STRIKETHROUGH);
     opts.insert(Options::ENABLE_TASKLISTS);
+    opts.insert(Options::ENABLE_GFM);
+    opts.insert(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS);
+    opts.insert(Options::ENABLE_FOOTNOTES);
+    opts
+}
+
+fn scan_document(markdown: &str, opts: Options) -> DocMeta {
+    let mut heading_slugs = HashMap::new();
+    let mut slug_counts: HashMap<String, usize> = HashMap::new();
+    let mut defined_footnotes = HashSet::new();
+
+    let mut heading_index = 0usize;
+    let mut in_heading = false;
+    let mut heading_text = String::new();
+    let mut in_metadata = false;
+    let mut in_code_block = false;
+    let mut image_depth = 0usize;
+
+    for event in Parser::new_ext(markdown, opts) {
+        if in_metadata {
+            if matches!(event, Event::End(TagEnd::MetadataBlock(_))) {
+                in_metadata = false;
+            }
+            continue;
+        }
+        if in_code_block {
+            if matches!(event, Event::End(TagEnd::CodeBlock)) {
+                in_code_block = false;
+            }
+            continue;
+        }
+        if image_depth > 0 {
+            match event {
+                Event::Start(Tag::Image { .. }) => image_depth += 1,
+                Event::End(TagEnd::Image) => image_depth -= 1,
+                _ => {}
+            }
+            continue;
+        }
+
+        match event {
+            Event::Start(Tag::MetadataBlock(_)) => in_metadata = true,
+            Event::Start(Tag::CodeBlock(_)) => in_code_block = true,
+            Event::Start(Tag::Image { .. }) => image_depth += 1,
+            Event::Start(Tag::Heading { .. }) => {
+                in_heading = true;
+                heading_text.clear();
+            }
+            Event::End(TagEnd::Heading(_)) => {
+                if in_heading {
+                    in_heading = false;
+                    let base = slugify_heading(&heading_text);
+                    if !base.is_empty() {
+                        let count = slug_counts.entry(base.clone()).or_insert(0);
+                        let unique = if *count == 0 {
+                            base
+                        } else {
+                            format!("{base}-{}", *count)
+                        };
+                        *count += 1;
+                        heading_slugs.entry(unique).or_insert(heading_index);
+                    }
+                    heading_index += 1;
+                }
+            }
+            Event::Start(Tag::FootnoteDefinition(label)) => {
+                defined_footnotes.insert(label.to_string());
+            }
+            Event::Text(t) | Event::Code(t) if in_heading => {
+                heading_text.push_str(&t);
+            }
+            Event::SoftBreak | Event::HardBreak if in_heading => {
+                heading_text.push(' ');
+            }
+            _ => {}
+        }
+    }
+
+    DocMeta {
+        heading_slugs,
+        defined_footnotes,
+    }
+}
+
+pub fn convert(markdown: &str) -> String {
+    let markdown = markdown.strip_prefix('\u{FEFF}').unwrap_or(markdown);
+    let opts = parser_options();
+    let meta = scan_document(markdown, opts);
 
     let parser = Parser::new_ext(markdown, opts);
     let mut out = String::new();
 
     let mut heading_depth: usize = 0;
+    let mut heading_index: usize = 0;
     let mut image_stack: Vec<ImageState> = Vec::new();
+    let mut in_metadata_block = false;
     let mut in_code_block = false;
+    let mut code_lang: Option<String> = None;
     let mut in_html_comment = false;
     let mut code_buf = String::new();
-    let mut list_stack: Vec<ListKind> = Vec::new();
     let mut link_stack: Vec<bool> = Vec::new();
     let mut containers: Vec<Container> = Vec::new();
     let mut table_state: Option<TableState> = None;
 
+    let mut footnote_defs: HashMap<String, String> = HashMap::new();
+    let mut footnote_order: Vec<String> = Vec::new();
+    let mut footnote_numbers: HashMap<String, usize> = HashMap::new();
+
     for event in parser {
+        if in_metadata_block {
+            if matches!(event, Event::End(TagEnd::MetadataBlock(_))) {
+                in_metadata_block = false;
+            }
+            continue;
+        }
+
         if in_code_block {
             match event {
                 Event::Text(t) | Event::Code(t) => code_buf.push_str(&t),
@@ -59,7 +186,14 @@ pub fn convert(markdown: &str) -> String {
                         .map(|line| insert_soft_breaks(line, 60))
                         .collect::<Vec<_>>()
                         .join("\n");
-                    let rendered = format!("\n#codeblock({});\n\n", typst_str(&wrappable));
+                    let rendered = match code_lang.take() {
+                        Some(lang) => format!(
+                            "\n#codeblock({}, lang: {});\n\n",
+                            typst_str(&wrappable),
+                            typst_str(&lang)
+                        ),
+                        None => format!("\n#codeblock({});\n\n", typst_str(&wrappable)),
+                    };
                     code_buf.clear();
                     push_target(&mut out, &mut containers, &mut table_state, &rendered);
                 }
@@ -91,9 +225,10 @@ pub fn convert(markdown: &str) -> String {
                     if let Some(img) = image_stack.pop() {
                         if image_stack.is_empty() {
                             let rendered = if !img.is_remote {
+                                let local_path = decode_local_image_path(&img.dest_url);
                                 format!(
                                     "\n#block(above: 10pt, below: 12pt, image({}));\n",
-                                    typst_str(&img.dest_url)
+                                    typst_str(&local_path)
                                 )
                             } else {
                                 let label = img.alt.trim();
@@ -132,6 +267,9 @@ pub fn convert(markdown: &str) -> String {
 
         match event {
             Event::Start(tag) => match tag {
+                Tag::MetadataBlock(_) => {
+                    in_metadata_block = true;
+                }
                 Tag::Heading { level, .. } => {
                     heading_depth += 1;
                     let n = match level {
@@ -146,15 +284,22 @@ pub fn convert(markdown: &str) -> String {
                     push_target(&mut out, &mut containers, &mut table_state, &prefix);
                 }
                 Tag::Paragraph => {}
-                Tag::BlockQuote(_) => {
-                    containers.push(Container::BlockQuote(String::new()));
+                Tag::BlockQuote(kind) => {
+                    containers.push(Container::BlockQuote {
+                        kind,
+                        buf: String::new(),
+                    });
                 }
-                Tag::CodeBlock(CodeBlockKind::Fenced(_) | CodeBlockKind::Indented) => {
+                Tag::CodeBlock(kind) => {
                     in_code_block = true;
                     code_buf.clear();
+                    code_lang = match kind {
+                        CodeBlockKind::Fenced(info) => parse_fence_lang(&info),
+                        CodeBlockKind::Indented => None,
+                    };
                 }
                 Tag::List(start) => {
-                    if let Some(Container::Item(buf)) = containers.last_mut() {
+                    if let Some(Container::Item { buf, .. }) = containers.last_mut() {
                         if !buf.is_empty() && !buf.ends_with('\n') {
                             buf.push('\n');
                         }
@@ -164,10 +309,22 @@ pub fn convert(markdown: &str) -> String {
                         Some(n) => ListKind::Ordered(Some(n)),
                         None => ListKind::Bullet,
                     };
-                    list_stack.push(kind);
+                    containers.push(Container::List {
+                        kind,
+                        items: Vec::new(),
+                    });
                 }
                 Tag::Item => {
-                    containers.push(Container::Item(String::new()));
+                    containers.push(Container::Item {
+                        task: None,
+                        buf: String::new(),
+                    });
+                }
+                Tag::FootnoteDefinition(label) => {
+                    containers.push(Container::FootnoteDef {
+                        label: label.to_string(),
+                        buf: String::new(),
+                    });
                 }
                 Tag::Strong => {
                     push_target(&mut out, &mut containers, &mut table_state, "#strong[");
@@ -179,11 +336,16 @@ pub fn convert(markdown: &str) -> String {
                     push_target(&mut out, &mut containers, &mut table_state, "#strike[");
                 }
                 Tag::Link { dest_url, .. } => {
-                    let active = is_valid_typst_url(&dest_url);
-                    link_stack.push(active);
-                    if active {
+                    if let Some(idx) = resolve_heading_anchor(&dest_url, &meta.heading_slugs) {
+                        link_stack.push(true);
+                        let s = format!("#link(<md-h-{idx}>)[");
+                        push_target(&mut out, &mut containers, &mut table_state, &s);
+                    } else if is_valid_typst_url(&dest_url) {
+                        link_stack.push(true);
                         let s = format!("#link({})[", typst_str(&dest_url));
                         push_target(&mut out, &mut containers, &mut table_state, &s);
+                    } else {
+                        link_stack.push(false);
                     }
                 }
                 Tag::Image { dest_url, .. } => {
@@ -219,38 +381,51 @@ pub fn convert(markdown: &str) -> String {
             Event::End(tag_end) => match tag_end {
                 TagEnd::Heading(_) => {
                     heading_depth = heading_depth.saturating_sub(1);
-                    push_target(&mut out, &mut containers, &mut table_state, "];\n\n");
+                    let suffix = format!("]<md-h-{heading_index}>\n\n");
+                    heading_index += 1;
+                    push_target(&mut out, &mut containers, &mut table_state, &suffix);
                 }
                 TagEnd::Paragraph => {
                     push_target(&mut out, &mut containers, &mut table_state, "\n\n");
                 }
                 TagEnd::BlockQuote(_) => {
-                    if let Some(Container::BlockQuote(buf)) = containers.pop() {
-                        let rendered = format!("\n#mdquote[{}];\n\n", buf.trim());
+                    if let Some(Container::BlockQuote { kind, buf }) = containers.pop() {
+                        let rendered = match kind {
+                            Some(k) => {
+                                let name = callout_kind_name(k);
+                                format!("\n#mdcallout(\"{name}\")[{}];\n\n", buf.trim())
+                            }
+                            None => format!("\n#mdquote[{}];\n\n", buf.trim()),
+                        };
                         push_target(&mut out, &mut containers, &mut table_state, &rendered);
                     }
                 }
                 TagEnd::List(_) => {
-                    list_stack.pop();
-                    push_target(&mut out, &mut containers, &mut table_state, "\n");
+                    if let Some(Container::List { mut kind, items }) = containers.pop() {
+                        let rendered = render_list(&mut kind, items);
+                        push_target(&mut out, &mut containers, &mut table_state, &rendered);
+                    }
                 }
                 TagEnd::HtmlBlock => {
                     in_html_comment = false;
                 }
                 TagEnd::Item => {
-                    if let Some(Container::Item(buf)) = containers.pop() {
-                        let marker = match list_stack.last_mut() {
-                            Some(ListKind::Ordered(None)) => "+".to_string(),
-                            Some(ListKind::Ordered(Some(n))) => {
-                                let m = format!("{n}.");
-                                *n += 1;
-                                m
-                            }
-                            _ => "-".to_string(),
+                    if let Some(Container::Item { task, buf }) = containers.pop() {
+                        let item = ListItem {
+                            task,
+                            content: buf.trim().to_string(),
                         };
-                        let content = buf.trim().replace('\n', "\n  ");
-                        let line = format!("{marker} {content}\n");
-                        push_target(&mut out, &mut containers, &mut table_state, &line);
+                        if let Some(Container::List { items, .. }) = containers.last_mut() {
+                            items.push(item);
+                        } else {
+                            let line = format!("- {}\n", item.content.replace('\n', "\n  "));
+                            push_target(&mut out, &mut containers, &mut table_state, &line);
+                        }
+                    }
+                }
+                TagEnd::FootnoteDefinition => {
+                    if let Some(Container::FootnoteDef { label, buf }) = containers.pop() {
+                        footnote_defs.insert(label, buf.trim().to_string());
                     }
                 }
                 TagEnd::Strong | TagEnd::Emphasis | TagEnd::Strikethrough => {
@@ -346,8 +521,30 @@ pub fn convert(markdown: &str) -> String {
                 push_target(&mut out, &mut containers, &mut table_state, &snippet);
             }
             Event::TaskListMarker(checked) => {
-                let mark = if checked { "#\"☑ \";" } else { "#\"☐ \";" };
-                push_target(&mut out, &mut containers, &mut table_state, mark);
+                if let Some(Container::Item { task, .. }) = containers.last_mut() {
+                    *task = Some(checked);
+                } else {
+                    let mark = format!("#taskbox({checked}); ");
+                    push_target(&mut out, &mut containers, &mut table_state, &mark);
+                }
+            }
+            Event::FootnoteReference(label) => {
+                let key = label.as_ref();
+                if meta.defined_footnotes.contains(key) {
+                    let num = if let Some(&n) = footnote_numbers.get(key) {
+                        n
+                    } else {
+                        let n = footnote_order.len() + 1;
+                        footnote_order.push(key.to_string());
+                        footnote_numbers.insert(key.to_string(), n);
+                        n
+                    };
+                    let snippet = format!("#link(<md-fn-{num}>)[#super[#\"{num}\";]];");
+                    push_target(&mut out, &mut containers, &mut table_state, &snippet);
+                } else {
+                    let fallback = format!("#{};", typst_str(&format!("[^{key}]")));
+                    push_target(&mut out, &mut containers, &mut table_state, &fallback);
+                }
             }
             Event::SoftBreak => {
                 push_target(&mut out, &mut containers, &mut table_state, " ");
@@ -367,7 +564,131 @@ pub fn convert(markdown: &str) -> String {
         }
     }
 
+    if !footnote_order.is_empty() {
+        out.push_str("\n#mdfootnotes-sep();\n");
+        for (idx, label) in footnote_order.iter().enumerate() {
+            let num = idx + 1;
+            let body = footnote_defs.get(label).map(String::as_str).unwrap_or("");
+            out.push_str(&format!("#mdfootnote({num})[{body}]<md-fn-{num}>\n"));
+        }
+    }
+
     out
+}
+
+fn render_list(kind: &mut ListKind, items: Vec<ListItem>) -> String {
+    let has_tasks = items.iter().any(|item| item.task.is_some());
+    if has_tasks {
+        let mut out = String::from("\n#list(\n  marker: none,\n  body-indent: 0pt,\n");
+        for item in items {
+            match item.task {
+                Some(checked) => {
+                    out.push_str(&format!("  [#taskitem({checked})[{}]],\n", item.content));
+                }
+                None => {
+                    out.push_str(&format!("  [#taskplain[{}]],\n", item.content));
+                }
+            }
+        }
+        out.push_str(");\n\n");
+        out
+    } else {
+        let mut out = String::new();
+        for item in items {
+            let marker = match kind {
+                ListKind::Ordered(None) => "+".to_string(),
+                ListKind::Ordered(Some(n)) => {
+                    let m = format!("{n}.");
+                    *n += 1;
+                    m
+                }
+                ListKind::Bullet => "-".to_string(),
+            };
+            let content = item.content.replace('\n', "\n  ");
+            out.push_str(&format!("{marker} {content}\n"));
+        }
+        out.push('\n');
+        out
+    }
+}
+
+fn callout_kind_name(kind: BlockQuoteKind) -> &'static str {
+    match kind {
+        BlockQuoteKind::Note => "note",
+        BlockQuoteKind::Tip => "tip",
+        BlockQuoteKind::Important => "important",
+        BlockQuoteKind::Warning => "warning",
+        BlockQuoteKind::Caution => "caution",
+    }
+}
+
+fn parse_fence_lang(info: &str) -> Option<String> {
+    info.split(|c: char| c.is_whitespace() || c == ',')
+        .next()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn slugify_heading(text: &str) -> String {
+    let mut slug = String::new();
+    for ch in text.trim().chars() {
+        if ch.is_alphanumeric() {
+            for lower in ch.to_lowercase() {
+                slug.push(lower);
+            }
+        } else if ch == '-' || ch == '_' {
+            slug.push(ch);
+        } else if ch.is_whitespace() {
+            slug.push('-');
+        }
+    }
+    slug
+}
+
+fn resolve_heading_anchor(url: &str, heading_slugs: &HashMap<String, usize>) -> Option<usize> {
+    let fragment = url.strip_prefix('#')?;
+    if fragment.is_empty() {
+        return None;
+    }
+    let decoded = percent_decode(fragment);
+    let lowered = decoded.to_lowercase();
+    if let Some(&idx) = heading_slugs.get(&lowered) {
+        return Some(idx);
+    }
+    let normalized = slugify_heading(&decoded);
+    heading_slugs.get(&normalized).copied()
+}
+
+fn decode_local_image_path(raw: &str) -> String {
+    percent_decode(raw).replace('\\', "/")
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                out.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| input.to_string())
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
 }
 
 fn in_table_cell(table: &Option<TableState>) -> bool {
@@ -391,9 +712,14 @@ fn push_target(
     }
     if let Some(c) = containers.last_mut() {
         match c {
-            Container::Item(buf) | Container::BlockQuote(buf) => buf.push_str(text),
+            Container::Item { buf, .. }
+            | Container::BlockQuote { buf, .. }
+            | Container::FootnoteDef { buf, .. } => {
+                buf.push_str(text);
+                return;
+            }
+            Container::List { .. } => {}
         }
-        return;
     }
     out.push_str(text);
 }
@@ -532,7 +858,7 @@ mod tests {
     #[test]
     fn strips_utf8_bom() {
         let out = convert("\u{FEFF}# Title\n");
-        assert!(out.contains("#heading(level: 1)[#\"Title\";];"));
+        assert!(out.contains("#heading(level: 1)[#\"Title\";]<md-h-0>"));
     }
 
     #[test]
@@ -577,10 +903,73 @@ mod tests {
     }
 
     #[test]
-    fn local_images_do_not_force_full_width() {
-        let out = convert("![Icon](small.png)");
-        assert!(out.contains("image(\"small.png\")"));
+    fn local_images_do_not_force_full_width_and_decode_percent_paths() {
+        let out = convert("![Icon](my%20small%20icon.png)");
+        assert!(out.contains("image(\"my small icon.png\")"));
         assert!(!out.contains("width: 100%"));
+    }
+
+    #[test]
+    fn fenced_code_blocks_pass_language_tag() {
+        let out = convert("```rust,ignore\nfn main() {}\n```\n");
+        assert!(out.contains("#codeblock(\"fn main() {}\", lang: \"rust\");"));
+
+        let plain = convert("```\nplain text\n```\n");
+        assert!(plain.contains("#codeblock(\"plain text\");"));
+        assert!(!plain.contains("lang:"));
+    }
+
+    #[test]
+    fn renders_github_callouts_and_regular_quotes() {
+        let md = "> [!WARNING]\n> Do not run as root.\n\n> Plain quote.\n";
+        let out = convert(md);
+        assert!(out.contains("#mdcallout(\"warning\")["));
+        assert!(out.contains("#mdquote["));
+    }
+
+    #[test]
+    fn strips_yaml_frontmatter_but_preserves_horizontal_rules() {
+        let md = "---\ntitle: Secret Report\nauthor: Alice\n---\n\n# Body\n\n---\n\nAfter rule.\n";
+        let out = convert(md);
+        assert!(!out.contains("Secret Report"));
+        assert!(!out.contains("Alice"));
+        assert!(out.contains("#heading(level: 1)[#\"Body\";]<md-h-0>"));
+        assert!(out.contains("#mdrule();"));
+    }
+
+    #[test]
+    fn resolves_internal_heading_anchors_and_deduplicates_slugs() {
+        let md = "# Overview\n\n## Details\n\n## Details\n\n\
+                  [One](#overview) [Two](#details) [Three](#details-1) [Missing](#nope)\n";
+        let out = convert(md);
+        assert!(out.contains("#link(<md-h-0>)[#\"One\";];"));
+        assert!(out.contains("#link(<md-h-1>)[#\"Two\";];"));
+        assert!(out.contains("#link(<md-h-2>)[#\"Three\";];"));
+        assert!(!out.contains("#link(<md-h-3>)"));
+        assert!(out.contains("#\"Missing\";"));
+    }
+
+    #[test]
+    fn renders_footnotes_with_deduplicated_references() {
+        let md = "First[^a] and again[^a], then second[^b], plus missing[^c].\n\n\
+                  [^b]: Second note.\n[^a]: First note.\n";
+        let out = convert(md);
+        assert_eq!(out.matches("#link(<md-fn-1>)[#super[#\"1\";]];").count(), 2);
+        assert_eq!(out.matches("#link(<md-fn-2>)[#super[#\"2\";]];").count(), 1);
+        assert!(out.contains("#mdfootnote(1)[#\"First note.\";]<md-fn-1>"));
+        assert!(out.contains("#mdfootnote(2)[#\"Second note.\";]<md-fn-2>"));
+        assert!(!out.contains("<md-fn-3>"));
+    }
+
+    #[test]
+    fn renders_task_lists_without_double_bullets() {
+        let md = "- [x] Done\n- [ ] Todo\n";
+        let out = convert(md);
+        assert!(out.contains("marker: none"));
+        assert!(out.contains("#taskitem(true)[#\"Done\";]"));
+        assert!(out.contains("#taskitem(false)[#\"Todo\";]"));
+        assert!(!out.contains('☑'));
+        assert!(!out.contains('☐'));
     }
 
     #[test]

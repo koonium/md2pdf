@@ -205,23 +205,50 @@ mod tests {
     }
 
     #[test]
+    fn embeds_vendored_inter_and_jetbrains_mono_fonts() {
+        assert!(
+            CUSTOM_FONTS.len() >= 9,
+            "expected vendored Inter + JetBrains Mono fonts in assets/fonts/"
+        );
+        let md = "# Heading\n\nBody text with `inline_code`.\n\n```rust\nlet x = 1;\n```\n";
+        let pdf = render_pdf(md, Path::new("."), None).expect("PDF render failed");
+        let raw = String::from_utf8_lossy(&pdf);
+        assert!(raw.contains("Inter"), "expected Inter font embedded in PDF");
+        assert!(
+            raw.contains("JetBrainsMono"),
+            "expected JetBrainsMono font embedded in PDF"
+        );
+    }
+
+    #[test]
     fn compiles_all_markdown_edge_cases_without_error() {
-        let md = "\u{FEFF}# H1 with `code`\n\
+        let md = "\u{FEFF}---\ntitle: Internal Advisory\ndate: 2026-12-23\n---\n\n\
+                  # H1 with `code`\n\
                   ## H2\n### H3\n#### H4\n##### H5\n###### H6\n\n\
+                  Jump to [H2](#h2), [duplicate](#h2-1), or [missing](#nope).\n\n\
+                  ## H2\n\n\
                   <!-- hidden comment -->\n\n\
                   <!--\nmulti-line\ncomment\n-->\n\n\
-                  Text with #hash $100 $200 @at [br] {cu} \\slash\\.\n\n\
+                  Text with #hash $100 $200 @at [br] {cu} \\slash\\ and footnotes[^1][^1][^2][^missing].\n\n\
+                  > [!NOTE]\n> Helpful note.\n\n\
+                  > [!TIP]\n> Useful tip.\n\n\
+                  > [!IMPORTANT]\n> Key detail.\n\n\
+                  > [!WARNING]\n> Watch out.\n\n\
+                  > [!CAUTION]\n> Dangerous action.\n\n\
                   ![Remote badge](https://example.com/badge.svg)\n\
                   [![Linked badge](https://example.com/badge.svg)](https://example.com)\n\n\
                   5. Five\n6. Six\n\n\
                   0. Zero\n1. One\n\n\
-                  - [x] Done\n- [ ] Todo\n\n\
+                  - [x] Done task\n- [ ] Pending task\n  - [x] Nested checked\n- Regular mixed item\n\n\
                   > Quote\n>> Nested quote\n\n\
                   | A | B | C |\n| :--- | :---: | ---: |\n\
                   | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` | \
                   e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 | \
                   a<br>b<br />c |\n\n\
-                  ```rust\nfn main() { println!(\"#typst $x$\"); }\n```\n";
+                  ```rust\nfn main() { println!(\"#typst $x$\"); }\n```\n\n\
+                  ```unknownlang\nraw fallback content\n```\n\n\
+                  [^1]: First footnote with `code` and [link](https://example.com).\n\
+                  [^2]: Second footnote.\n";
         let pdf = render_pdf(md, Path::new("."), None).expect("edge cases failed to compile");
         let doc = lopdf::Document::load_mem(&pdf).expect("valid PDF");
         assert_eq!(doc.get_pages().len(), 1);

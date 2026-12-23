@@ -6,10 +6,10 @@ No headless Chrome, no Pandoc, no Python, no LaTeX. Powered by an embedded Typst
 
 ## Features
 
-- **All-in-one binary:** Runs identically on Windows, macOS, and Linux with nothing else installed.
+- **All-in-one binary:** Runs identically on Windows, macOS, and Linux with nothing else installed. Static **Inter** and **JetBrains Mono** fonts are bundled directly into the executable for consistent typography everywhere.
 - **Continuous single-page output:** Uses native auto-height layout so your PDF ends cleanly below your last line of text—no awkward mid-code-block page splits and no trailing whitespace.
 - **Privacy by default:** Strips `Creator`, `Producer`, `Author`, and XMP metadata from the generated PDF.
-- **Built for technical reports & advisories:** Crisp typography, shaded code blocks with accent borders, clean tables, and automatic line wrapping for long URLs, CLI commands, and SHA-256 hashes.
+- **Built for technical reports & advisories:** Native syntax highlighting for fenced code blocks, GitHub-style callouts (`[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`), clean tables, footnotes, clickable internal heading anchors, crisp vector task lists, YAML frontmatter stripping, and automatic line wrapping for long URLs, CLI commands, and SHA-256 hashes.
 - **Safe overwrite protection:** Prompts `[y/N]` before replacing an existing destination PDF (bypass with `-y`).
 
 ## Installation
@@ -20,7 +20,7 @@ cd md2pdf
 cargo install --path .
 ```
 
-*(Optional, recommended for identical sans-serif + monospace rendering across all OSes)*: Place static `.ttf` files for **Inter** (`Regular`, `Bold`, `Italic`, `BoldItalic`) and **JetBrains Mono** (`Regular`, `Bold`) inside `assets/fonts/` before building. `build.rs` embeds them directly into the binary.
+Static `.ttf` files for **Inter** and **JetBrains Mono** (SIL OFL 1.1) are bundled in `assets/fonts/` and embedded automatically by `build.rs`. You can add or replace `.ttf`/`.otf` files in `assets/fonts/` before building to customize fonts.
 
 ## Usage
 
