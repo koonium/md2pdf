@@ -4,6 +4,8 @@ use pulldown_cmark::{
     Alignment, BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
 };
 
+use crate::latex_math::{latex_to_typst, looks_like_currency};
+
 enum ListKind {
     Bullet,
     Ordered(Option<u64>),
@@ -47,9 +49,27 @@ struct ImageState {
     alt: String,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum InlineHtmlTag {
+    Sub,
+    Sup,
+    Kbd,
+}
+
+impl InlineHtmlTag {
+    fn typst_prefix(self) -> &'static str {
+        match self {
+            Self::Sub => "#sub[",
+            Self::Sup => "#super[",
+            Self::Kbd => "#mdkbd[",
+        }
+    }
+}
+
 struct DocMeta {
     heading_slugs: HashMap<String, usize>,
     defined_footnotes: HashSet<String>,
+    html_close_counts: HashMap<InlineHtmlTag, usize>,
 }
 
 fn parser_options() -> Options {
@@ -60,6 +80,7 @@ fn parser_options() -> Options {
     opts.insert(Options::ENABLE_GFM);
     opts.insert(Options::ENABLE_YAML_STYLE_METADATA_BLOCKS);
     opts.insert(Options::ENABLE_FOOTNOTES);
+    opts.insert(Options::ENABLE_MATH);
     opts
 }
 
@@ -67,6 +88,7 @@ fn scan_document(markdown: &str, opts: Options) -> DocMeta {
     let mut heading_slugs = HashMap::new();
     let mut slug_counts: HashMap<String, usize> = HashMap::new();
     let mut defined_footnotes = HashSet::new();
+    let mut html_close_counts: HashMap<InlineHtmlTag, usize> = HashMap::new();
 
     let mut heading_index = 0usize;
     let mut in_heading = false;
@@ -125,7 +147,12 @@ fn scan_document(markdown: &str, opts: Options) -> DocMeta {
             Event::Start(Tag::FootnoteDefinition(label)) => {
                 defined_footnotes.insert(label.to_string());
             }
-            Event::Text(t) | Event::Code(t) if in_heading => {
+            Event::InlineHtml(html) | Event::Html(html) => {
+                if let Some((tag, false)) = parse_inline_html_tag(&html) {
+                    *html_close_counts.entry(tag).or_insert(0) += 1;
+                }
+            }
+            Event::Text(t) | Event::Code(t) | Event::InlineMath(t) if in_heading => {
                 heading_text.push_str(&t);
             }
             Event::SoftBreak | Event::HardBreak if in_heading => {
@@ -138,13 +165,14 @@ fn scan_document(markdown: &str, opts: Options) -> DocMeta {
     DocMeta {
         heading_slugs,
         defined_footnotes,
+        html_close_counts,
     }
 }
 
 pub fn convert(markdown: &str) -> String {
     let markdown = markdown.strip_prefix('\u{FEFF}').unwrap_or(markdown);
     let opts = parser_options();
-    let meta = scan_document(markdown, opts);
+    let mut meta = scan_document(markdown, opts);
 
     let parser = Parser::new_ext(markdown, opts);
     let mut out = String::new();
@@ -157,7 +185,9 @@ pub fn convert(markdown: &str) -> String {
     let mut code_lang: Option<String> = None;
     let mut in_html_comment = false;
     let mut code_buf = String::new();
+    let mut pending_text = String::new();
     let mut link_stack: Vec<bool> = Vec::new();
+    let mut open_html_tags: Vec<InlineHtmlTag> = Vec::new();
     let mut containers: Vec<Container> = Vec::new();
     let mut table_state: Option<TableState> = None;
 
@@ -264,6 +294,18 @@ pub fn convert(markdown: &str) -> String {
             }
             continue;
         }
+
+        if let Event::Text(text) = event {
+            pending_text.push_str(&text);
+            continue;
+        }
+        flush_pending_text(
+            &mut pending_text,
+            &link_stack,
+            &mut out,
+            &mut containers,
+            &mut table_state,
+        );
 
         match event {
             Event::Start(tag) => match tag {
@@ -380,15 +422,33 @@ pub fn convert(markdown: &str) -> String {
 
             Event::End(tag_end) => match tag_end {
                 TagEnd::Heading(_) => {
+                    close_open_html_tags(
+                        &mut open_html_tags,
+                        &mut out,
+                        &mut containers,
+                        &mut table_state,
+                    );
                     heading_depth = heading_depth.saturating_sub(1);
                     let suffix = format!("]<md-h-{heading_index}>\n\n");
                     heading_index += 1;
                     push_target(&mut out, &mut containers, &mut table_state, &suffix);
                 }
                 TagEnd::Paragraph => {
+                    close_open_html_tags(
+                        &mut open_html_tags,
+                        &mut out,
+                        &mut containers,
+                        &mut table_state,
+                    );
                     push_target(&mut out, &mut containers, &mut table_state, "\n\n");
                 }
                 TagEnd::BlockQuote(_) => {
+                    close_open_html_tags(
+                        &mut open_html_tags,
+                        &mut out,
+                        &mut containers,
+                        &mut table_state,
+                    );
                     if let Some(Container::BlockQuote { kind, buf }) = containers.pop() {
                         let rendered = match kind {
                             Some(k) => {
@@ -410,6 +470,12 @@ pub fn convert(markdown: &str) -> String {
                     in_html_comment = false;
                 }
                 TagEnd::Item => {
+                    close_open_html_tags(
+                        &mut open_html_tags,
+                        &mut out,
+                        &mut containers,
+                        &mut table_state,
+                    );
                     if let Some(Container::Item { task, buf }) = containers.pop() {
                         let item = ListItem {
                             task,
@@ -424,6 +490,12 @@ pub fn convert(markdown: &str) -> String {
                     }
                 }
                 TagEnd::FootnoteDefinition => {
+                    close_open_html_tags(
+                        &mut open_html_tags,
+                        &mut out,
+                        &mut containers,
+                        &mut table_state,
+                    );
                     if let Some(Container::FootnoteDef { label, buf }) = containers.pop() {
                         footnote_defs.insert(label, buf.trim().to_string());
                     }
@@ -442,6 +514,12 @@ pub fn convert(markdown: &str) -> String {
                     }
                 }
                 TagEnd::TableCell => {
+                    close_open_html_tags(
+                        &mut open_html_tags,
+                        &mut out,
+                        &mut containers,
+                        &mut table_state,
+                    );
                     if let Some(t) = table_state.as_mut() {
                         if let Some(cell) = t.current_cell.take() {
                             if t.in_header {
@@ -490,11 +568,30 @@ pub fn convert(markdown: &str) -> String {
                 _ => {}
             },
 
-            Event::Text(text) => {
-                let max_tok = max_token_for_context(&table_state, 32);
-                let wrappable = insert_soft_breaks(&text, max_tok);
-                let literal = format!("#{};", typst_str(&wrappable));
-                push_target(&mut out, &mut containers, &mut table_state, &literal);
+            Event::Text(_) => unreachable!("Text events are coalesced before match"),
+            Event::InlineMath(math) => {
+                let rendered = if looks_like_currency(&math) {
+                    let max_tok = max_token_for_context(&table_state, 32);
+                    let literal = insert_soft_breaks(&format!("${math}$"), max_tok);
+                    format!("#{};", typst_str(&literal))
+                } else {
+                    let typst_math = latex_to_typst(&math);
+                    let trimmed = typst_math.trim();
+                    if trimmed.is_empty() {
+                        String::new()
+                    } else {
+                        format!("${trimmed}$")
+                    }
+                };
+                push_target(&mut out, &mut containers, &mut table_state, &rendered);
+            }
+            Event::DisplayMath(math) => {
+                let typst_math = latex_to_typst(&math);
+                let trimmed = typst_math.trim();
+                if !trimmed.is_empty() {
+                    let rendered = format!("\n$ {trimmed} $\n\n");
+                    push_target(&mut out, &mut containers, &mut table_state, &rendered);
+                }
             }
             Event::Html(text) | Event::InlineHtml(text) => {
                 let cleaned = strip_html_comments(&text, &mut in_html_comment);
@@ -503,6 +600,34 @@ pub fn convert(markdown: &str) -> String {
                 }
                 if is_br_tag(&cleaned) {
                     push_target(&mut out, &mut containers, &mut table_state, "#linebreak();");
+                } else if let Some((tag, is_open)) = parse_inline_html_tag(&cleaned) {
+                    if is_open {
+                        let already_open = open_html_tags.iter().filter(|&&t| t == tag).count();
+                        let remaining = meta.html_close_counts.get(&tag).copied().unwrap_or(0);
+                        if remaining > already_open {
+                            open_html_tags.push(tag);
+                            push_target(
+                                &mut out,
+                                &mut containers,
+                                &mut table_state,
+                                tag.typst_prefix(),
+                            );
+                        } else {
+                            let literal = format!("#{};", typst_str(&cleaned));
+                            push_target(&mut out, &mut containers, &mut table_state, &literal);
+                        }
+                    } else {
+                        if let Some(cnt) = meta.html_close_counts.get_mut(&tag) {
+                            *cnt = cnt.saturating_sub(1);
+                        }
+                        if open_html_tags.last().copied() == Some(tag) {
+                            open_html_tags.pop();
+                            push_target(&mut out, &mut containers, &mut table_state, "];");
+                        } else {
+                            let literal = format!("#{};", typst_str(&cleaned));
+                            push_target(&mut out, &mut containers, &mut table_state, &literal);
+                        }
+                    }
                 } else {
                     let max_tok = max_token_for_context(&table_state, 32);
                     let wrappable = insert_soft_breaks(&cleaned, max_tok);
@@ -560,9 +685,22 @@ pub fn convert(markdown: &str) -> String {
                     "\n#mdrule();\n\n",
                 );
             }
-            _ => {}
         }
     }
+
+    flush_pending_text(
+        &mut pending_text,
+        &link_stack,
+        &mut out,
+        &mut containers,
+        &mut table_state,
+    );
+    close_open_html_tags(
+        &mut open_html_tags,
+        &mut out,
+        &mut containers,
+        &mut table_state,
+    );
 
     if !footnote_order.is_empty() {
         out.push_str("\n#mdfootnotes-sep();\n");
@@ -576,10 +714,180 @@ pub fn convert(markdown: &str) -> String {
     out
 }
 
+fn flush_pending_text(
+    pending_text: &mut String,
+    link_stack: &[bool],
+    out: &mut String,
+    containers: &mut [Container],
+    table: &mut Option<TableState>,
+) {
+    if pending_text.is_empty() {
+        return;
+    }
+    let max_tok = max_token_for_context(table, 32);
+    let allow_autolinks = !link_stack.iter().any(|&a| a);
+    let rendered = render_text_with_autolinks(pending_text, max_tok, allow_autolinks);
+    pending_text.clear();
+    push_target(out, containers, table, &rendered);
+}
+
+fn close_open_html_tags(
+    open_html_tags: &mut Vec<InlineHtmlTag>,
+    out: &mut String,
+    containers: &mut [Container],
+    table: &mut Option<TableState>,
+) {
+    while open_html_tags.pop().is_some() {
+        push_target(out, containers, table, "];");
+    }
+}
+
+fn parse_inline_html_tag(raw: &str) -> Option<(InlineHtmlTag, bool)> {
+    let trimmed = raw.trim();
+    let inner = trimmed.strip_prefix('<')?.strip_suffix('>')?.trim();
+    let (is_open, name) = match inner.strip_prefix('/') {
+        Some(rest) => (false, rest.trim()),
+        None => (true, inner),
+    };
+    let tag = if name.eq_ignore_ascii_case("sub") {
+        InlineHtmlTag::Sub
+    } else if name.eq_ignore_ascii_case("sup") {
+        InlineHtmlTag::Sup
+    } else if name.eq_ignore_ascii_case("kbd") {
+        InlineHtmlTag::Kbd
+    } else {
+        return None;
+    };
+    Some((tag, is_open))
+}
+
+fn render_text_with_autolinks(text: &str, max_tok: usize, allow_links: bool) -> String {
+    if !allow_links || (!text.contains("http://") && !text.contains("https://")) {
+        let wrappable = insert_soft_breaks(text, max_tok);
+        return format!("#{};", typst_str(&wrappable));
+    }
+
+    let mut out = String::new();
+    let mut cursor = 0usize;
+
+    while cursor < text.len() {
+        let rest = &text[cursor..];
+        let next_http = rest.find("http://");
+        let next_https = rest.find("https://");
+        let rel = match (next_http, next_https) {
+            (Some(a), Some(b)) => a.min(b),
+            (Some(a), None) | (None, Some(a)) => a,
+            (None, None) => break,
+        };
+        let url_start = cursor + rel;
+
+        // Only autolink when preceded by start-of-string or a safe boundary character
+        let valid_boundary = if url_start == 0 {
+            true
+        } else {
+            let prev = text[..url_start].chars().next_back().unwrap();
+            prev.is_whitespace() || matches!(prev, '(' | '[' | '{' | '<' | '"' | '\'' | '—' | '–')
+        };
+
+        if !valid_boundary {
+            let skip_end = url_start + 7; // past "http://"
+            let chunk = &text[cursor..skip_end.min(text.len())];
+            out.push_str(&format!(
+                "#{};",
+                typst_str(&insert_soft_breaks(chunk, max_tok))
+            ));
+            cursor = skip_end.min(text.len());
+            continue;
+        }
+
+        let mut url_end = url_start;
+        for (offset, ch) in text[url_start..].char_indices() {
+            if ch.is_whitespace() || matches!(ch, '<' | '>' | '"' | '\'') {
+                break;
+            }
+            url_end = url_start + offset + ch.len_utf8();
+        }
+
+        let raw_url = &text[url_start..url_end];
+        let trimmed_url = trim_url_trailing_punct(raw_url);
+        let actual_end = url_start + trimmed_url.len();
+
+        if is_valid_typst_url(trimmed_url) {
+            if url_start > cursor {
+                let prefix = &text[cursor..url_start];
+                out.push_str(&format!(
+                    "#{};",
+                    typst_str(&insert_soft_breaks(prefix, max_tok))
+                ));
+            }
+            let display = insert_soft_breaks(trimmed_url, max_tok);
+            out.push_str(&format!(
+                "#link({})[#{};];",
+                typst_str(trimmed_url),
+                typst_str(&display)
+            ));
+            cursor = actual_end;
+        } else {
+            let chunk = &text[cursor..url_end];
+            out.push_str(&format!(
+                "#{};",
+                typst_str(&insert_soft_breaks(chunk, max_tok))
+            ));
+            cursor = url_end;
+        }
+    }
+
+    if cursor < text.len() {
+        let tail = &text[cursor..];
+        out.push_str(&format!(
+            "#{};",
+            typst_str(&insert_soft_breaks(tail, max_tok))
+        ));
+    }
+
+    out
+}
+
+fn trim_url_trailing_punct(mut url: &str) -> &str {
+    while let Some(last) = url.chars().next_back() {
+        if matches!(last, '.' | ',' | ';' | ':' | '!' | '?' | '*' | '_' | '~') {
+            url = &url[..url.len() - last.len_utf8()];
+        } else if last == ')' {
+            let opens = url.chars().filter(|&c| c == '(').count();
+            let closes = url.chars().filter(|&c| c == ')').count();
+            if closes > opens {
+                url = &url[..url.len() - 1];
+            } else {
+                break;
+            }
+        } else if last == ']' {
+            let opens = url.chars().filter(|&c| c == '[').count();
+            let closes = url.chars().filter(|&c| c == ']').count();
+            if closes > opens {
+                url = &url[..url.len() - 1];
+            } else {
+                break;
+            }
+        } else if last == '}' {
+            let opens = url.chars().filter(|&c| c == '{').count();
+            let closes = url.chars().filter(|&c| c == '}').count();
+            if closes > opens {
+                url = &url[..url.len() - 1];
+            } else {
+                break;
+            }
+        } else {
+            break;
+        }
+    }
+    url
+}
+
 fn render_list(kind: &mut ListKind, items: Vec<ListItem>) -> String {
     let has_tasks = items.iter().any(|item| item.task.is_some());
     if has_tasks {
-        let mut out = String::from("\n#list(\n  marker: none,\n  body-indent: 0pt,\n");
+        let mut out =
+            String::from("\n#list(\n  marker: none,\n  body-indent: 0pt,\n  spacing: 0.65em,\n");
         for item in items {
             match item.task {
                 Some(checked) => {
@@ -877,6 +1185,36 @@ mod tests {
         assert!(out.contains("Before."));
         assert!(out.contains("After."));
         assert!(out.contains("Visible."));
+    }
+
+    #[test]
+    fn converts_paired_sub_sup_kbd_and_preserves_unpaired_html() {
+        let out = convert("H<sub>2</sub>O, E = mc<sup>2</sup>, <kbd>Ctrl+C</kbd>, stray <sub>.");
+        assert!(out.contains("#sub[#\"2\";];"));
+        assert!(out.contains("#super[#\"2\";];"));
+        assert!(out.contains("#mdkbd[#\"Ctrl+C\";];"));
+        assert!(out.contains("#\"<sub>\";"));
+    }
+
+    #[test]
+    fn autolinks_bare_http_and_https_urls_with_trailing_punctuation() {
+        let out = convert(
+            "Visit https://markdownguide.org. Also (https://en.wikipedia.org/wiki/Rust_(lang)).",
+        );
+        assert!(
+            out.contains("#link(\"https://markdownguide.org\")[#\"https://markdownguide.org\";];")
+        );
+        assert!(out.contains("#link(\"https://en.wikipedia.org/wiki/Rust_(lang)\")["));
+    }
+
+    #[test]
+    fn converts_inline_and_display_latex_math_while_preserving_currency() {
+        let out = convert(
+            "Price is $100 and $200. Formula: $e^{i\\pi} + 1 = 0$.\n\n$$\n\\sqrt{\\pi}\n$$\n",
+        );
+        assert!(out.contains("$100 and $"));
+        assert!(out.contains("$e^(i pi) + 1 = 0$"));
+        assert!(out.contains("$ sqrt(pi) $"));
     }
 
     #[test]

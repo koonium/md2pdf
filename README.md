@@ -6,10 +6,10 @@ No headless Chrome, no Pandoc, no Python, no LaTeX. Powered by an embedded Typst
 
 ## Features
 
-- **All-in-one binary:** Runs identically on Windows, macOS, and Linux with nothing else installed. Static **Inter** and **JetBrains Mono** fonts are bundled directly into the executable for consistent typography everywhere.
+- **All-in-one binary:** Runs identically on Windows, macOS, and Linux with nothing else installed. Static **Inter** and **JetBrains Mono** fonts are bundled directly into the executable for consistent primary typography everywhere, with automatic OS font fallback for Emoji, CJK, and Arabic scripts.
 - **Continuous single-page output (with optional pagination):** Uses native auto-height layout by default so your PDF ends cleanly below your last line of text—no awkward mid-code-block page splits and no trailing whitespace. Pass `--paginated` (with optional `--page-size a4|letter`) for multi-page documents with page numbers, non-orphaned headings, and repeating table headers.
 - **Privacy by default:** Strips `Creator`, `Producer`, `Author`, and XMP metadata from the generated PDF.
-- **Built for technical reports & advisories:** Native syntax highlighting with language badges, GitHub-style callouts (`[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`), tabular-numeral zebra-striped tables with adaptive density for wide tables, footnotes, clickable internal heading anchors, crisp vector task lists, YAML frontmatter stripping, and automatic line wrapping for long URLs, CLI commands, and SHA-256 hashes.
+- **Built for technical reports & advisories:** Native syntax highlighting with language badges and hanging-indent code wrapping, LaTeX inline & display math (`$...$` / `$$...$$`, currency-safe), GitHub-style callouts (`[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`), bare URL autolinks, inline `<sub>`/`<sup>`/`<kbd>`, tabular-numeral zebra-striped tables with adaptive density for wide tables, footnotes, clickable internal heading anchors, crisp vector task lists, YAML frontmatter stripping, and automatic line wrapping for long URLs, CLI commands, and SHA-256 hashes.
 - **Safe overwrite protection:** Prompts `[y/N]` before replacing an existing destination PDF (bypass with `-y`).
 
 ## Installation

@@ -10,6 +10,6 @@ anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 lopdf = "0.34"
 pulldown-cmark = "0.12"
-typst-as-lib = "0.18"
+typst-as-lib = { version = "0.18", features = ["typst-kit-fonts"] }
 typst-assets = { version = "0.15", features = ["fonts"] }
 typst-pdf = "0.15"

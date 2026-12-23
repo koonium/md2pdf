@@ -1,7 +1,29 @@
 #set page(width: 210mm, height: auto, margin: (x: 18mm, y: 18mm))
 
-#let sans-fonts = ("Inter", "Inter 18pt", "Liberation Sans", "DejaVu Sans", "Libertinus Serif")
-#let mono-fonts = ("JetBrains Mono", "IBM Plex Mono", "DejaVu Sans Mono")
+#let sans-fonts = (
+  "Inter",
+  "Inter 18pt",
+  "Liberation Sans",
+  "DejaVu Sans",
+  "Segoe UI",
+  "Yu Gothic UI",
+  "Hiragino Sans",
+  "Noto Sans CJK JP",
+  "Microsoft YaHei",
+  "Noto Sans Arabic",
+  "Segoe UI Emoji",
+  "Apple Color Emoji",
+  "Noto Color Emoji",
+  "Libertinus Serif",
+)
+#let mono-fonts = (
+  "JetBrains Mono",
+  "IBM Plex Mono",
+  "DejaVu Sans Mono",
+  "Segoe UI Emoji",
+  "Apple Color Emoji",
+  "Noto Color Emoji",
+)
 
 #set text(
   font: sans-fonts,
@@ -18,6 +40,10 @@
 #set enum(indent: 6pt, body-indent: 6pt, spacing: 1.05em)
 #show list: set block(above: 0.9em, below: 1.35em)
 #show enum: set block(above: 0.9em, below: 1.35em)
+
+// Math typography (New Computer Modern Math is bundled in typst-assets)
+#show math.equation: set text(font: ("New Computer Modern Math", "Libertinus Math"))
+#show math.equation.where(block: true): set block(above: 10pt, below: 12pt)
 
 // Headings — Major Second (1.125, 9:8) print scale anchored on 9.8pt Inter body:
 // H1 15.7pt (r^4) -> H2 12.4pt (r^2) -> H3 11.0pt (r^1)
@@ -109,7 +135,17 @@
   if s.clusters().len() <= 18 and not s.contains(" ") { box(chip) } else { chip }
 }
 
-// Code blocks (verbatim raw text with optional native Typst syntax highlighting)
+// Inline keyboard keycap (<kbd>)
+#let mdkbd(body) = box(
+  fill: rgb("#f8fafc"),
+  stroke: (bottom: 1.2pt + rgb("#cbd5e1"), rest: 0.6pt + rgb("#cbd5e1")),
+  radius: 2.5pt,
+  inset: (x: 3.5pt, y: 1.2pt),
+  outset: (y: 0.4pt),
+  text(font: mono-fonts, size: 0.82em, weight: "semibold", fill: rgb("#1e293b"), body),
+)
+
+// Code blocks (verbatim raw text with native syntax highlighting and hanging wrap indentation)
 #set raw(tab-size: 4)
 #show raw.where(block: true): set text(
   font: mono-fonts,
@@ -118,7 +154,36 @@
   ligatures: false,
   features: (calt: 0),
 )
-#show raw.where(block: true): set par(leading: 0.65em)
+#show raw.where(block: true): set par(leading: 0.62em, spacing: 0pt)
+#show raw.where(block: true): it => context {
+  set par(leading: 0.62em, spacing: 0pt)
+  let sp-w = measure(text(font: mono-fonts, size: 8.2pt, " ")).width
+  let total = it.lines.len()
+  for (i, line) in it.lines.enumerate() {
+    let expanded = line.text.replace("\t", "    ")
+    let trimmed = expanded.trim(at: start)
+    let lead = expanded.len() - trimmed.len()
+    let below-gap = if i + 1 < total { 0.62em } else { 0pt }
+    if lead > 0 and trimmed.len() > 0 {
+      let indent-w = calc.min(lead * sp-w, 140pt)
+      block(
+        width: 100%,
+        above: 0pt,
+        below: below-gap,
+        par(hanging-indent: indent-w, line.body),
+      )
+    } else if trimmed.len() == 0 {
+      block(
+        width: 100%,
+        above: 0pt,
+        below: below-gap,
+        hide(text(font: mono-fonts, size: 8.2pt, "x")),
+      )
+    } else {
+      block(width: 100%, above: 0pt, below: below-gap, line.body)
+    }
+  }
+}
 
 #let codeblock(body, lang: none) = block(
   width: 100%,
@@ -155,15 +220,18 @@
   },
 )
 
-// Blockquotes
+// Blockquotes (tighter inner block rhythm so nested quotes & lists don't leave trailing gaps)
 #let mdquote(body) = block(
   width: 100%,
-  fill: rgb("#f9fafb"),
-  stroke: (left: 3pt + rgb("#9ca3af")),
-  inset: (left: 10pt, right: 8pt, y: 7pt),
-  above: 10pt,
-  below: 12pt,
-  text(fill: rgb("#374151"), body),
+  fill: rgb("#f8fafc"),
+  stroke: (left: 3pt + rgb("#94a3b8")),
+  inset: (left: 11pt, right: 9pt, y: 7pt),
+  above: 9pt,
+  below: 11pt,
+  {
+    set block(above: 6pt, below: 6pt)
+    text(fill: rgb("#374151"), body)
+  },
 )
 
 // GitHub-style callouts / alerts
@@ -239,9 +307,9 @@
 
 // Horizontal rules
 #let mdrule() = block(
-  above: 14pt,
-  below: 14pt,
-  line(length: 100%, stroke: 0.75pt + rgb("#e5e7eb")),
+  above: 13pt,
+  below: 13pt,
+  line(length: 100%, stroke: 0.85pt + rgb("#cbd5e1")),
 )
 
 // Footnotes section

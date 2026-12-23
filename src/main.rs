@@ -1,3 +1,4 @@
+mod latex_math;
 mod md_to_typst;
 
 use std::fs;
@@ -6,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
+use typst_as_lib::typst_kit_options::TypstKitFontOptions;
 use typst_as_lib::TypstEngine;
 use typst_pdf::PdfOptions;
 
@@ -147,6 +149,7 @@ fn render_pdf(markdown: &str, base_dir: &Path, opts: RenderOptions<'_>) -> Resul
     let engine = TypstEngine::builder()
         .main_file(full_source)
         .fonts(fonts)
+        .search_fonts_with(TypstKitFontOptions::new().include_system_fonts(true))
         .with_file_system_resolver(base_dir)
         .build();
 
@@ -367,6 +370,10 @@ mod tests {
                   a<br>b<br />c |\n\n\
                   ```rust\nfn main() { println!(\"#typst $x$\"); }\n```\n\n\
                   ```unknownlang\nraw fallback content\n```\n\n\
+                  H<sub>2</sub>O, E = mc<sup>2</sup>, <kbd>Ctrl+C</kbd>, bare https://example.com.\n\n\
+                  Math: $x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$, $e^{i\\pi} + 1 = 0$, price $100 and $200.\n\n\
+                  $$\n\\int_{-\\infty}^{\\infty} e^{-x^2} \\, dx = \\sqrt{\\pi}\n$$\n\n\
+                  $$\n\\mathbf{A} = \\begin{pmatrix}\na_{11} & a_{12} \\\\\na_{21} & a_{22}\n\\end{pmatrix}\n$$\n\n\
                   [^1]: First footnote with `code` and [link](https://example.com).\n\
                   [^2]: Second footnote.\n";
         let pdf =
