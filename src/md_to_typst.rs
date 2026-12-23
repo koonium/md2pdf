@@ -233,7 +233,7 @@ pub fn convert(markdown: &str) -> String {
                             } else {
                                 let label = img.alt.trim();
                                 let in_active_link = link_stack.iter().any(|&a| a);
-                                let max_tok = if in_table_cell(&table_state) { 20 } else { 32 };
+                                let max_tok = max_token_for_context(&table_state, 32);
                                 if !in_active_link && is_valid_typst_url(&img.dest_url) {
                                     let display = if label.is_empty() {
                                         img.dest_url.as_str()
@@ -469,7 +469,7 @@ pub fn convert(markdown: &str) -> String {
                         }
 
                         let mut tbl = format!(
-                            "\n#block(above: 10pt, below: 13pt, table(\n  columns: ({}),\n  align: ({}),\n",
+                            "\n#mdtable({cols}, table(\n  columns: ({}),\n  align: ({}),\n",
                             vec!["auto"; cols].join(", "),
                             aligns.join(", ")
                         );
@@ -491,7 +491,7 @@ pub fn convert(markdown: &str) -> String {
             },
 
             Event::Text(text) => {
-                let max_tok = if in_table_cell(&table_state) { 20 } else { 32 };
+                let max_tok = max_token_for_context(&table_state, 32);
                 let wrappable = insert_soft_breaks(&text, max_tok);
                 let literal = format!("#{};", typst_str(&wrappable));
                 push_target(&mut out, &mut containers, &mut table_state, &literal);
@@ -504,14 +504,14 @@ pub fn convert(markdown: &str) -> String {
                 if is_br_tag(&cleaned) {
                     push_target(&mut out, &mut containers, &mut table_state, "#linebreak();");
                 } else {
-                    let max_tok = if in_table_cell(&table_state) { 20 } else { 32 };
+                    let max_tok = max_token_for_context(&table_state, 32);
                     let wrappable = insert_soft_breaks(&cleaned, max_tok);
                     let literal = format!("#{};", typst_str(&wrappable));
                     push_target(&mut out, &mut containers, &mut table_state, &literal);
                 }
             }
             Event::Code(code) => {
-                let max_tok = if in_table_cell(&table_state) { 20 } else { 28 };
+                let max_tok = max_token_for_context(&table_state, 28);
                 let wrappable = insert_soft_breaks(&code, max_tok);
                 let snippet = if heading_depth > 0 {
                     format!("#hcode({});", typst_str(&wrappable))
@@ -691,11 +691,18 @@ fn hex_val(b: u8) -> Option<u8> {
     }
 }
 
-fn in_table_cell(table: &Option<TableState>) -> bool {
-    table
-        .as_ref()
-        .and_then(|t| t.current_cell.as_ref())
-        .is_some()
+fn max_token_for_context(table: &Option<TableState>, outside_max: usize) -> usize {
+    let Some(t) = table.as_ref() else {
+        return outside_max;
+    };
+    if t.current_cell.is_none() {
+        return outside_max;
+    }
+    match t.alignments.len() {
+        0..=5 => 20,
+        6..=8 => 14,
+        _ => 10,
+    }
 }
 
 fn push_target(
@@ -992,5 +999,18 @@ mod tests {
         }
         assert!(!is_br_tag("<br>extra"));
         assert!(!is_br_tag("<b>"));
+    }
+
+    #[test]
+    fn adapts_table_wrapping_for_wide_tables() {
+        let md = "| C1 | C2 | C3 | C4 | C5 | C6 | C7 | C8 | C9 | C10 |\n\
+                  | - | - | - | - | - | - | - | - | - | - |\n\
+                  | a | b | c | d | e | f | g | h | i | abcdefghijklmno |\n";
+        let out = convert(md);
+        assert!(out.contains("#mdtable(10, table("));
+        assert!(
+            out.contains("abcde\u{200B}fghij\u{200B}klmno\u{200B}"),
+            "expected tighter 5-char chunking in 10-column table, got: {out}"
+        );
     }
 }

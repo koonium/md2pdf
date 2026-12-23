@@ -5,13 +5,30 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use typst_as_lib::TypstEngine;
 use typst_pdf::PdfOptions;
 
 include!(concat!(env!("OUT_DIR"), "/embedded_fonts.rs"));
 
 const TEMPLATE_TYP: &str = include_str!("template.typ");
+
+/// Adobe Acrobat / ISO 32000-1 single-page coordinate limit (200 inches).
+const MAX_COMPATIBLE_SINGLE_PAGE_PT: f64 = 14_400.0;
+
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
+enum PageSize {
+    #[default]
+    A4,
+    Letter,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct RenderOptions<'a> {
+    author: Option<&'a str>,
+    paginated: bool,
+    page_size: PageSize,
+}
 
 #[derive(Parser)]
 #[command(
@@ -34,6 +51,14 @@ struct Cli {
     /// Optional author metadata (left blank by default)
     #[arg(long)]
     author: Option<String>,
+
+    /// Split output across standard pages with page numbers and repeating table headers
+    #[arg(long)]
+    paginated: bool,
+
+    /// Page size/width (a4 or letter)
+    #[arg(long, value_enum, default_value_t = PageSize::A4)]
+    page_size: PageSize,
 
     /// Dump generated Typst source to stdout for debugging
     #[arg(long)]
@@ -90,9 +115,29 @@ fn strip_metadata(pdf_bytes: &[u8], author: Option<&str>) -> Result<Vec<u8>> {
     Ok(clean)
 }
 
-fn render_pdf(markdown: &str, base_dir: &Path, author: Option<&str>) -> Result<Vec<u8>> {
+fn page_setup_override(paginated: bool, page_size: PageSize) -> &'static str {
+    match (paginated, page_size) {
+        (false, PageSize::A4) => "",
+        (false, PageSize::Letter) => {
+            "#set page(width: 215.9mm, height: auto, margin: (x: 18mm, y: 18mm))\n"
+        }
+        (true, PageSize::A4) => {
+            "#set page(\n  width: 210mm,\n  height: 297mm,\n  margin: (x: 18mm, y: 20mm),\n  footer: align(center, context text(size: 8pt, fill: rgb(\"#64748b\"), counter(page).display(\"1 / 1\", both: true))),\n)\n"
+        }
+        (true, PageSize::Letter) => {
+            "#set page(\n  width: 215.9mm,\n  height: 279.4mm,\n  margin: (x: 18mm, y: 20mm),\n  footer: align(center, context text(size: 8pt, fill: rgb(\"#64748b\"), counter(page).display(\"1 / 1\", both: true))),\n)\n"
+        }
+    }
+}
+
+fn build_typst_source(markdown: &str, opts: RenderOptions<'_>) -> String {
+    let page_cfg = page_setup_override(opts.paginated, opts.page_size);
     let body_typ = md_to_typst::convert(markdown);
-    let full_source = format!("{TEMPLATE_TYP}\n{body_typ}");
+    format!("{TEMPLATE_TYP}\n{page_cfg}{body_typ}")
+}
+
+fn render_pdf(markdown: &str, base_dir: &Path, opts: RenderOptions<'_>) -> Result<Vec<u8>> {
+    let full_source = build_typst_source(markdown, opts);
 
     // Load bundled custom fonts first (if present in assets/fonts/), then Typst's built-in fonts
     let mut fonts: Vec<&'static [u8]> = Vec::new();
@@ -113,7 +158,28 @@ fn render_pdf(markdown: &str, base_dir: &Path, author: Option<&str>) -> Result<V
     let raw_pdf = typst_pdf::pdf(&doc, &PdfOptions::default())
         .map_err(|errs| anyhow::anyhow!("PDF export failed: {errs:?}"))?;
 
-    strip_metadata(&raw_pdf, author)
+    strip_metadata(&raw_pdf, opts.author)
+}
+
+fn first_page_height_pt(pdf_bytes: &[u8]) -> Option<f64> {
+    let doc = lopdf::Document::load_mem(pdf_bytes).ok()?;
+    let (_, page_id) = doc.get_pages().into_iter().next()?;
+    let page = doc.get_dictionary(page_id).ok()?;
+    let mbox = page.get(b"MediaBox").ok()?.as_array().ok()?;
+    if mbox.len() != 4 {
+        return None;
+    }
+    let y0 = pdf_num(&mbox[1])?;
+    let y1 = pdf_num(&mbox[3])?;
+    Some((y1 - y0).abs())
+}
+
+fn pdf_num(obj: &lopdf::Object) -> Option<f64> {
+    match obj {
+        lopdf::Object::Integer(i) => Some(*i as f64),
+        lopdf::Object::Real(r) => Some(*r as f64),
+        _ => None,
+    }
 }
 
 fn main() -> Result<()> {
@@ -132,14 +198,30 @@ fn main() -> Result<()> {
     let markdown = fs::read_to_string(&input_abs)
         .with_context(|| format!("Failed to read {}", cli.input.display()))?;
 
+    let opts = RenderOptions {
+        author: cli.author.as_deref(),
+        paginated: cli.paginated,
+        page_size: cli.page_size,
+    };
+
     if cli.dump_typst {
-        let body_typ = md_to_typst::convert(&markdown);
-        print!("{TEMPLATE_TYP}\n{body_typ}");
+        print!("{}", build_typst_source(&markdown, opts));
         return Ok(());
     }
 
     let base_dir = input_abs.parent().unwrap_or_else(|| Path::new("."));
-    let clean_pdf = render_pdf(&markdown, base_dir, cli.author.as_deref())?;
+    let clean_pdf = render_pdf(&markdown, base_dir, opts)?;
+
+    if !cli.paginated {
+        if let Some(height) = first_page_height_pt(&clean_pdf) {
+            if height > MAX_COMPATIBLE_SINGLE_PAGE_PT {
+                eprintln!(
+                    "Warning: single-page height ({height:.0} pt) exceeds the 14,400 pt (200 in) limit enforced by Adobe Acrobat. Re-run with --paginated for broad PDF viewer compatibility."
+                );
+            }
+        }
+    }
+
     fs::write(&output, clean_pdf)
         .with_context(|| format!("Failed to write {}", output.display()))?;
 
@@ -151,10 +233,14 @@ fn main() -> Result<()> {
 mod tests {
     use super::*;
 
+    fn default_opts() -> RenderOptions<'static> {
+        RenderOptions::default()
+    }
+
     #[test]
     fn renders_clean_single_page_metadata_free_pdf() {
         let md = "# Report\n\nHello **world** with `code`.\n\n- item 1\n- item 2\n";
-        let pdf = render_pdf(md, Path::new("."), None).expect("PDF render failed");
+        let pdf = render_pdf(md, Path::new("."), default_opts()).expect("PDF render failed");
 
         let doc = lopdf::Document::load_mem(&pdf).expect("valid PDF");
         assert_eq!(doc.get_pages().len(), 1, "expected single continuous page");
@@ -170,9 +256,37 @@ mod tests {
     }
 
     #[test]
+    fn renders_paginated_multi_page_pdf_with_repeating_table_headers() {
+        let mut md =
+            String::from("# Paginated Audit\n\n| # | Item | Details |\n| -: | --- | --- |\n");
+        for i in 1..=80 {
+            md.push_str(&format!(
+                "| {i} | CVE-2026-{i:04} | Verification row number {i} for pagination. |\n"
+            ));
+        }
+        let opts = RenderOptions {
+            paginated: true,
+            page_size: PageSize::A4,
+            ..default_opts()
+        };
+        let pdf = render_pdf(&md, Path::new("."), opts).expect("paginated PDF render failed");
+        let doc = lopdf::Document::load_mem(&pdf).expect("valid PDF");
+        assert!(
+            doc.get_pages().len() >= 2,
+            "expected multi-page output in --paginated mode"
+        );
+        let h = first_page_height_pt(&pdf).expect("page height");
+        assert!(
+            (h - 841.89).abs() < 2.0,
+            "expected A4 height (~841.89pt), got {h}"
+        );
+    }
+
+    #[test]
     fn renders_empty_and_whitespace_documents() {
         for md in ["", "   \n\t\n  "] {
-            let pdf = render_pdf(md, Path::new("."), None).expect("empty PDF render failed");
+            let pdf =
+                render_pdf(md, Path::new("."), default_opts()).expect("empty PDF render failed");
             let doc = lopdf::Document::load_mem(&pdf).expect("valid PDF");
             assert_eq!(doc.get_pages().len(), 1);
         }
@@ -180,16 +294,22 @@ mod tests {
 
     #[test]
     fn encodes_ascii_and_unicode_author_metadata() {
-        let ascii_pdf =
-            render_pdf("# Hi", Path::new("."), Some("koonium")).expect("ASCII author render");
+        let ascii_opts = RenderOptions {
+            author: Some("koonium"),
+            ..default_opts()
+        };
+        let ascii_pdf = render_pdf("# Hi", Path::new("."), ascii_opts).expect("ASCII author");
         let doc = lopdf::Document::load_mem(&ascii_pdf).expect("valid PDF");
         let info_id = doc.trailer.get(b"Info").unwrap().as_reference().unwrap();
         let info = doc.get_dictionary(info_id).unwrap();
         let author = info.get(b"Author").unwrap().as_str().unwrap();
         assert_eq!(author, b"koonium");
 
-        let utf8_pdf =
-            render_pdf("# Hi", Path::new("."), Some("José García")).expect("UTF-8 author render");
+        let utf8_opts = RenderOptions {
+            author: Some("José García"),
+            ..default_opts()
+        };
+        let utf8_pdf = render_pdf("# Hi", Path::new("."), utf8_opts).expect("UTF-8 author");
         let doc = lopdf::Document::load_mem(&utf8_pdf).expect("valid PDF");
         let info_id = doc.trailer.get(b"Info").unwrap().as_reference().unwrap();
         let info = doc.get_dictionary(info_id).unwrap();
@@ -211,7 +331,7 @@ mod tests {
             "expected vendored Inter + JetBrains Mono fonts in assets/fonts/"
         );
         let md = "# Heading\n\nBody text with `inline_code`.\n\n```rust\nlet x = 1;\n```\n";
-        let pdf = render_pdf(md, Path::new("."), None).expect("PDF render failed");
+        let pdf = render_pdf(md, Path::new("."), default_opts()).expect("PDF render failed");
         let raw = String::from_utf8_lossy(&pdf);
         assert!(raw.contains("Inter"), "expected Inter font embedded in PDF");
         assert!(
@@ -249,7 +369,8 @@ mod tests {
                   ```unknownlang\nraw fallback content\n```\n\n\
                   [^1]: First footnote with `code` and [link](https://example.com).\n\
                   [^2]: Second footnote.\n";
-        let pdf = render_pdf(md, Path::new("."), None).expect("edge cases failed to compile");
+        let pdf =
+            render_pdf(md, Path::new("."), default_opts()).expect("edge cases failed to compile");
         let doc = lopdf::Document::load_mem(&pdf).expect("valid PDF");
         assert_eq!(doc.get_pages().len(), 1);
     }

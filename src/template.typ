@@ -1,4 +1,4 @@
-#set page(width: 210mm, height: auto, margin: (x: 16mm, y: 18mm))
+#set page(width: 210mm, height: auto, margin: (x: 18mm, y: 18mm))
 
 #let sans-fonts = ("Inter", "Inter 18pt", "Liberation Sans", "DejaVu Sans", "Libertinus Serif")
 #let mono-fonts = ("JetBrains Mono", "IBM Plex Mono", "DejaVu Sans Mono")
@@ -19,69 +19,87 @@
 #show list: set block(above: 0.9em, below: 1.35em)
 #show enum: set block(above: 0.9em, below: 1.35em)
 
-// Headings (tighter line-height so wrapped titles stay compact)
-#show heading: set par(leading: 0.50em)
+// Headings — strictly monotonic modular scale on a 9.8pt body base:
+// H1 19.5pt (1.99x) -> H2 14pt (1.43x) -> H3 11.5pt (1.17x)
+// -> H4 10.3pt (1.05x) -> H5 9.5pt (0.97x) -> H6 8.9pt (0.91x)
+#show heading: set par(leading: 0.48em)
 
 #show heading.where(level: 1): it => block(
   width: 100%,
-  above: 18pt,
+  sticky: true,
+  above: 20pt,
   below: 14pt,
-  stroke: (bottom: 2pt + rgb("#1f2937")),
-  inset: (bottom: 8pt),
-  text(size: 16pt, weight: "bold", fill: rgb("#111827"), it.body),
+  stroke: (bottom: 1.8pt + rgb("#1e293b")),
+  inset: (bottom: 7pt),
+  {
+    set par(leading: 0.42em)
+    text(size: 19.5pt, weight: "bold", tracking: -0.022em, fill: rgb("#0f172a"), it.body)
+  },
 )
 
 #show heading.where(level: 2): it => block(
   width: 100%,
-  above: 20pt,
+  sticky: true,
+  above: 22pt,
   below: 10pt,
-  stroke: (bottom: 0.8pt + rgb("#d1d5db")),
+  stroke: (bottom: 0.75pt + rgb("#cbd5e1")),
   inset: (bottom: 4pt),
-  text(size: 12.5pt, weight: "bold", fill: rgb("#111827"), it.body),
+  text(size: 14pt, weight: "bold", tracking: -0.015em, fill: rgb("#0f172a"), it.body),
 )
 
 #show heading.where(level: 3): it => block(
   width: 100%,
-  above: 15pt,
-  below: 9pt,
-  text(size: 10.5pt, weight: "bold", fill: rgb("#1f2937"), it.body),
+  sticky: true,
+  above: 17pt,
+  below: 7pt,
+  text(size: 11.5pt, weight: "bold", tracking: -0.008em, fill: rgb("#1e293b"), it.body),
 )
 
 #show heading.where(level: 4): it => block(
   width: 100%,
-  above: 12pt,
-  below: 8pt,
-  text(size: 9.8pt, weight: "bold", fill: rgb("#374151"), it.body),
+  sticky: true,
+  above: 15pt,
+  below: 6.5pt,
+  text(size: 10.3pt, weight: "semibold", fill: rgb("#334155"), it.body),
 )
 
 #show heading.where(level: 5): it => block(
   width: 100%,
-  above: 10pt,
+  sticky: true,
+  above: 13pt,
   below: 6pt,
-  text(size: 9.2pt, weight: "bold", fill: rgb("#4b5563"), it.body),
+  text(size: 9.5pt, weight: "semibold", tracking: 0.01em, fill: rgb("#475569"), it.body),
 )
 
 #show heading.where(level: 6): it => block(
   width: 100%,
-  above: 9pt,
-  below: 5pt,
-  text(size: 8.8pt, weight: "bold", fill: rgb("#6b7280"), it.body),
+  sticky: true,
+  above: 12pt,
+  below: 5.5pt,
+  text(size: 8.9pt, weight: "semibold", tracking: 0.015em, fill: rgb("#64748b"), it.body),
 )
 
-// Inline code inside headings (matches heading scale, no gray chip)
-#let hcode(s) = text(font: mono-fonts, size: 0.92em, ligatures: false, features: (calt: 0), s)
+// Inline code inside headings (resets display tracking, matches Inter x-height)
+#let hcode(s) = text(
+  font: mono-fonts,
+  size: 0.88em,
+  tracking: 0em,
+  ligatures: false,
+  features: (calt: 0),
+  s,
+)
 
 // Inline code in body text (highlight preserves uniform line spacing and wraps cleanly)
 #let icode(s) = highlight(
-  fill: rgb("#eaecef"),
+  fill: rgb("#f1f5f9"),
   radius: 2.5pt,
   extent: 1.5pt,
-  top-edge: 0.92em,
-  bottom-edge: -0.25em,
+  top-edge: 0.90em,
+  bottom-edge: -0.24em,
   text(
     font: mono-fonts,
-    size: 0.88em,
-    fill: rgb("#111827"),
+    size: 0.86em,
+    fill: rgb("#0f172a"),
     ligatures: false,
     features: (calt: 0),
     s,
@@ -102,12 +120,36 @@
 #let codeblock(body, lang: none) = block(
   width: 100%,
   fill: rgb("#f8fafc"),
-  stroke: (left: 3pt + rgb("#334155"), rest: 0.75pt + rgb("#cbd5e1")),
+  stroke: (left: 3pt + rgb("#334155"), rest: 0.75pt + rgb("#e2e8f0")),
   radius: 4pt,
-  inset: (x: 11pt, y: 9pt),
+  inset: (
+    x: 11pt,
+    top: if lang != none { 6pt } else { 9pt },
+    bottom: 9pt,
+  ),
   above: 10pt,
   below: 13pt,
-  raw(body, block: true, lang: lang),
+  {
+    if lang != none {
+      block(
+        width: 100%,
+        above: 0pt,
+        below: 4pt,
+        align(
+          right,
+          text(
+            font: mono-fonts,
+            size: 6.8pt,
+            weight: "semibold",
+            tracking: 0.06em,
+            fill: rgb("#94a3b8"),
+            upper(lang),
+          ),
+        ),
+      )
+    }
+    raw(body, block: true, lang: lang)
+  },
 )
 
 // Blockquotes
@@ -226,15 +268,42 @@
   },
 )
 
-// Tables
+// Tables — tabular figures, zebra striping, refined borders, adaptive density for wide tables
 #set table(
   inset: (x: 8pt, y: 6pt),
-  stroke: 0.75pt + rgb("#cbd5e1"),
-  fill: (_, y) => if y == 0 { rgb("#f1f5f9") } else { none },
+  stroke: (_, y) => (
+    top: 0.6pt + rgb("#e2e8f0"),
+    bottom: if y == 0 { 1pt + rgb("#cbd5e1") } else { 0.6pt + rgb("#e2e8f0") },
+    left: 0.6pt + rgb("#e2e8f0"),
+    right: 0.6pt + rgb("#e2e8f0"),
+  ),
+  fill: (_, y) => if y == 0 {
+    rgb("#f1f5f9")
+  } else if calc.even(y) {
+    rgb("#f8fafc")
+  } else {
+    none
+  },
 )
 #show table.cell.where(y: 0): set text(weight: "semibold", fill: rgb("#0f172a"))
-#show table: set text(size: 9pt)
+#show table: set text(size: 9pt, features: (tnum: 1))
 #show table: set par(leading: 0.58em, spacing: 0.9em)
+
+#let mdtable(cols, body) = {
+  let font-size = if cols >= 10 { 7.5pt } else if cols >= 7 { 8.2pt } else { 9pt }
+  let cell-inset = if cols >= 10 {
+    (x: 4pt, y: 4.5pt)
+  } else if cols >= 7 {
+    (x: 5.5pt, y: 5pt)
+  } else {
+    (x: 8pt, y: 6pt)
+  }
+  block(above: 10pt, below: 13pt, {
+    show table: set text(size: font-size, features: (tnum: 1))
+    set table(inset: cell-inset)
+    body
+  })
+}
 
 // Links
 #show link: set text(fill: rgb("#1d4ed8"))
