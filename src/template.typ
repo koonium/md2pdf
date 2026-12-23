@@ -19,64 +19,64 @@
 #show list: set block(above: 0.9em, below: 1.35em)
 #show enum: set block(above: 0.9em, below: 1.35em)
 
-// Headings — strictly monotonic modular scale on a 9.8pt body base:
-// H1 19.5pt (1.99x) -> H2 14pt (1.43x) -> H3 11.5pt (1.17x)
-// -> H4 10.3pt (1.05x) -> H5 9.5pt (0.97x) -> H6 8.9pt (0.91x)
+// Headings — Major Second (1.125, 9:8) print scale anchored on 9.8pt Inter body:
+// H1 15.7pt (r^4) -> H2 12.4pt (r^2) -> H3 11.0pt (r^1)
+// -> H4 9.8pt (r^0) -> H5 9.2pt (r^-0.5) -> H6 8.7pt (r^-1)
 #show heading: set par(leading: 0.48em)
 
 #show heading.where(level: 1): it => block(
   width: 100%,
   sticky: true,
-  above: 20pt,
-  below: 14pt,
-  stroke: (bottom: 1.8pt + rgb("#1e293b")),
-  inset: (bottom: 7pt),
+  above: 18pt,
+  below: 12pt,
+  stroke: (bottom: 1.25pt + rgb("#1e293b")),
+  inset: (bottom: 6pt),
   {
-    set par(leading: 0.42em)
-    text(size: 19.5pt, weight: "bold", tracking: -0.022em, fill: rgb("#0f172a"), it.body)
+    set par(leading: 0.44em)
+    text(size: 15.7pt, weight: "bold", tracking: -0.018em, fill: rgb("#0f172a"), it.body)
   },
 )
 
 #show heading.where(level: 2): it => block(
   width: 100%,
   sticky: true,
-  above: 22pt,
-  below: 10pt,
-  stroke: (bottom: 0.75pt + rgb("#cbd5e1")),
+  above: 19pt,
+  below: 9pt,
+  stroke: (bottom: 0.6pt + rgb("#cbd5e1")),
   inset: (bottom: 4pt),
-  text(size: 14pt, weight: "bold", tracking: -0.015em, fill: rgb("#0f172a"), it.body),
+  text(size: 12.4pt, weight: "bold", tracking: -0.012em, fill: rgb("#0f172a"), it.body),
 )
 
 #show heading.where(level: 3): it => block(
   width: 100%,
   sticky: true,
-  above: 17pt,
-  below: 7pt,
-  text(size: 11.5pt, weight: "bold", tracking: -0.008em, fill: rgb("#1e293b"), it.body),
+  above: 15pt,
+  below: 6.5pt,
+  text(size: 11.0pt, weight: "semibold", tracking: -0.006em, fill: rgb("#111827"), it.body),
 )
 
 #show heading.where(level: 4): it => block(
   width: 100%,
   sticky: true,
-  above: 15pt,
-  below: 6.5pt,
-  text(size: 10.3pt, weight: "semibold", fill: rgb("#334155"), it.body),
+  above: 13pt,
+  below: 5.5pt,
+  text(size: 9.8pt, weight: "semibold", fill: rgb("#1e293b"), it.body),
 )
 
 #show heading.where(level: 5): it => block(
   width: 100%,
   sticky: true,
-  above: 13pt,
-  below: 6pt,
-  text(size: 9.5pt, weight: "semibold", tracking: 0.01em, fill: rgb("#475569"), it.body),
+  above: 11pt,
+  below: 5pt,
+  text(size: 9.2pt, weight: "semibold", tracking: 0.01em, fill: rgb("#475569"), it.body),
 )
 
 #show heading.where(level: 6): it => block(
   width: 100%,
   sticky: true,
-  above: 12pt,
-  below: 5.5pt,
-  text(size: 8.9pt, weight: "semibold", tracking: 0.015em, fill: rgb("#64748b"), it.body),
+  above: 10pt,
+  below: 4.5pt,
+  text(size: 8.7pt, weight: "semibold", tracking: 0.015em, fill: rgb("#64748b"), it.body),
 )
 
 // Inline code inside headings (resets display tracking, matches Inter x-height)
@@ -89,22 +89,25 @@
   s,
 )
 
-// Inline code in body text (highlight preserves uniform line spacing and wraps cleanly)
-#let icode(s) = highlight(
-  fill: rgb("#f1f5f9"),
-  radius: 2.5pt,
-  extent: 1.5pt,
-  top-edge: 0.90em,
-  bottom-edge: -0.24em,
-  text(
-    font: mono-fonts,
-    size: 0.86em,
-    fill: rgb("#0f172a"),
-    ligatures: false,
-    features: (calt: 0),
-    s,
-  ),
-)
+// Inline code in body text (short tokens stay atomic so flags like `-y` never split; long spans wrap cleanly)
+#let icode(s) = {
+  let chip = highlight(
+    fill: rgb("#f1f5f9"),
+    radius: 2.5pt,
+    extent: 1.5pt,
+    top-edge: 0.90em,
+    bottom-edge: -0.24em,
+    text(
+      font: mono-fonts,
+      size: 0.86em,
+      fill: rgb("#0f172a"),
+      ligatures: false,
+      features: (calt: 0),
+      s,
+    ),
+  )
+  if s.clusters().len() <= 18 and not s.contains(" ") { box(chip) } else { chip }
+}
 
 // Code blocks (verbatim raw text with optional native Typst syntax highlighting)
 #set raw(tab-size: 4)
