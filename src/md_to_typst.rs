@@ -20,6 +20,7 @@ enum Container {
     List {
         kind: ListKind,
         items: Vec<ListItem>,
+        loose: bool,
     },
     Item {
         task: Option<bool>,
@@ -68,7 +69,8 @@ impl InlineHtmlTag {
 
 struct DocMeta {
     heading_slugs: HashMap<String, usize>,
-    defined_footnotes: HashSet<String>,
+    footnote_order: Vec<String>,
+    footnote_numbers: HashMap<String, usize>,
     html_close_counts: HashMap<InlineHtmlTag, usize>,
 }
 
@@ -88,6 +90,9 @@ fn scan_document(markdown: &str, opts: Options) -> DocMeta {
     let mut heading_slugs = HashMap::new();
     let mut slug_counts: HashMap<String, usize> = HashMap::new();
     let mut defined_footnotes = HashSet::new();
+    let mut root_footnote_refs: Vec<String> = Vec::new();
+    let mut def_footnote_refs: HashMap<String, Vec<String>> = HashMap::new();
+    let mut footnote_def_stack: Vec<String> = Vec::new();
     let mut html_close_counts: HashMap<InlineHtmlTag, usize> = HashMap::new();
 
     let mut heading_index = 0usize;
@@ -145,7 +150,23 @@ fn scan_document(markdown: &str, opts: Options) -> DocMeta {
                 }
             }
             Event::Start(Tag::FootnoteDefinition(label)) => {
-                defined_footnotes.insert(label.to_string());
+                let key = label.to_string();
+                defined_footnotes.insert(key.clone());
+                footnote_def_stack.push(key);
+            }
+            Event::End(TagEnd::FootnoteDefinition) => {
+                footnote_def_stack.pop();
+            }
+            Event::FootnoteReference(label) => {
+                let key = label.to_string();
+                if let Some(parent) = footnote_def_stack.last() {
+                    def_footnote_refs
+                        .entry(parent.clone())
+                        .or_default()
+                        .push(key);
+                } else {
+                    root_footnote_refs.push(key);
+                }
             }
             Event::InlineHtml(html) | Event::Html(html) => {
                 if let Some((tag, false)) = parse_inline_html_tag(&html) {
@@ -162,9 +183,34 @@ fn scan_document(markdown: &str, opts: Options) -> DocMeta {
         }
     }
 
+    let mut footnote_order = Vec::new();
+    let mut footnote_numbers = HashMap::new();
+    for label in root_footnote_refs {
+        if defined_footnotes.contains(&label) && !footnote_numbers.contains_key(&label) {
+            let n = footnote_order.len() + 1;
+            footnote_order.push(label.clone());
+            footnote_numbers.insert(label, n);
+        }
+    }
+    let mut cursor = 0;
+    while cursor < footnote_order.len() {
+        let current = footnote_order[cursor].clone();
+        cursor += 1;
+        if let Some(nested) = def_footnote_refs.get(&current) {
+            for label in nested {
+                if defined_footnotes.contains(label) && !footnote_numbers.contains_key(label) {
+                    let n = footnote_order.len() + 1;
+                    footnote_order.push(label.clone());
+                    footnote_numbers.insert(label.clone(), n);
+                }
+            }
+        }
+    }
+
     DocMeta {
         heading_slugs,
-        defined_footnotes,
+        footnote_order,
+        footnote_numbers,
         html_close_counts,
     }
 }
@@ -192,8 +238,6 @@ pub fn convert(markdown: &str) -> String {
     let mut table_state: Option<TableState> = None;
 
     let mut footnote_defs: HashMap<String, String> = HashMap::new();
-    let mut footnote_order: Vec<String> = Vec::new();
-    let mut footnote_numbers: HashMap<String, usize> = HashMap::new();
 
     for event in parser {
         if in_metadata_block {
@@ -325,7 +369,16 @@ pub fn convert(markdown: &str) -> String {
                     let prefix = format!("\n#heading(level: {n})[");
                     push_target(&mut out, &mut containers, &mut table_state, &prefix);
                 }
-                Tag::Paragraph => {}
+                Tag::Paragraph => {
+                    if matches!(containers.last(), Some(Container::Item { .. }))
+                        && containers.len() >= 2
+                    {
+                        let parent_idx = containers.len() - 2;
+                        if let Container::List { loose, .. } = &mut containers[parent_idx] {
+                            *loose = true;
+                        }
+                    }
+                }
                 Tag::BlockQuote(kind) => {
                     containers.push(Container::BlockQuote {
                         kind,
@@ -354,6 +407,7 @@ pub fn convert(markdown: &str) -> String {
                     containers.push(Container::List {
                         kind,
                         items: Vec::new(),
+                        loose: false,
                     });
                 }
                 Tag::Item => {
@@ -461,8 +515,43 @@ pub fn convert(markdown: &str) -> String {
                     }
                 }
                 TagEnd::List(_) => {
-                    if let Some(Container::List { mut kind, items }) = containers.pop() {
-                        let rendered = render_list(&mut kind, items);
+                    if let Some(Container::List { kind, items, loose }) = containers.pop() {
+                        let list_depth = containers
+                            .iter()
+                            .filter(|c| matches!(c, Container::List { .. }))
+                            .count();
+                        let ordered_depth = containers
+                            .iter()
+                            .filter(|c| {
+                                matches!(
+                                    c,
+                                    Container::List {
+                                        kind: ListKind::Ordered(_),
+                                        ..
+                                    }
+                                )
+                            })
+                            .count();
+                        let bullet_depth = containers
+                            .iter()
+                            .filter(|c| {
+                                matches!(
+                                    c,
+                                    Container::List {
+                                        kind: ListKind::Bullet,
+                                        ..
+                                    }
+                                )
+                            })
+                            .count();
+                        let rendered = render_list(
+                            kind,
+                            items,
+                            list_depth > 0,
+                            !loose,
+                            ordered_depth,
+                            bullet_depth,
+                        );
                         push_target(&mut out, &mut containers, &mut table_state, &rendered);
                     }
                 }
@@ -655,16 +744,8 @@ pub fn convert(markdown: &str) -> String {
             }
             Event::FootnoteReference(label) => {
                 let key = label.as_ref();
-                if meta.defined_footnotes.contains(key) {
-                    let num = if let Some(&n) = footnote_numbers.get(key) {
-                        n
-                    } else {
-                        let n = footnote_order.len() + 1;
-                        footnote_order.push(key.to_string());
-                        footnote_numbers.insert(key.to_string(), n);
-                        n
-                    };
-                    let snippet = format!("#link(<md-fn-{num}>)[#super[#\"{num}\";]];");
+                if let Some(&num) = meta.footnote_numbers.get(key) {
+                    let snippet = format!("#mdfnref(<md-fn-{num}>, {num});");
                     push_target(&mut out, &mut containers, &mut table_state, &snippet);
                 } else {
                     let fallback = format!("#{};", typst_str(&format!("[^{key}]")));
@@ -702,13 +783,14 @@ pub fn convert(markdown: &str) -> String {
         &mut table_state,
     );
 
-    if !footnote_order.is_empty() {
-        out.push_str("\n#mdfootnotes-sep();\n");
-        for (idx, label) in footnote_order.iter().enumerate() {
+    if !meta.footnote_order.is_empty() {
+        out.push_str("\n#mdfootnotes(\n");
+        for (idx, label) in meta.footnote_order.iter().enumerate() {
             let num = idx + 1;
             let body = footnote_defs.get(label).map(String::as_str).unwrap_or("");
-            out.push_str(&format!("#mdfootnote({num})[{body}]<md-fn-{num}>\n"));
+            out.push_str(&format!("  [#metadata(none)<md-fn-{num}>{body}],\n"));
         }
+        out.push_str(");\n");
     }
 
     out
@@ -761,7 +843,29 @@ fn parse_inline_html_tag(raw: &str) -> Option<(InlineHtmlTag, bool)> {
     Some((tag, is_open))
 }
 
+fn escape_prose_backticks(s: &str) -> String {
+    if !s.contains('`') {
+        return s.to_string();
+    }
+    // IBM Plex Sans has a legacy -570 GPOS kern pair between vowels and ASCII
+    // grave accent (`), which pulls ` onto the preceding vowel (e.g. `codè`).
+    // Inserting a zero-width Word Joiner (U+2060) before ` breaks the kern pair
+    // while keeping ` attached to the preceding character across line wraps.
+    let mut out = String::with_capacity(s.len() + 6);
+    let mut prev: Option<char> = None;
+    for ch in s.chars() {
+        if ch == '`' && prev.is_some_and(|p| !p.is_whitespace()) {
+            out.push('\u{2060}');
+        }
+        out.push(ch);
+        prev = Some(ch);
+    }
+    out
+}
+
 fn render_text_with_autolinks(text: &str, max_tok: usize, allow_links: bool) -> String {
+    let text = escape_prose_backticks(text);
+    let text = text.as_str();
     if !allow_links || (!text.contains("http://") && !text.contains("https://")) {
         let wrappable = insert_soft_breaks(text, max_tok);
         return format!("#{};", typst_str(&wrappable));
@@ -883,11 +987,19 @@ fn trim_url_trailing_punct(mut url: &str) -> &str {
     url
 }
 
-fn render_list(kind: &mut ListKind, items: Vec<ListItem>) -> String {
+fn render_list(
+    kind: ListKind,
+    items: Vec<ListItem>,
+    nested: bool,
+    tight: bool,
+    ordered_depth: usize,
+    bullet_depth: usize,
+) -> String {
+    let lead = if nested { "" } else { "\n" };
+    let trail = if nested { ";\n" } else { ";\n\n" };
     let has_tasks = items.iter().any(|item| item.task.is_some());
     if has_tasks {
-        let mut out =
-            String::from("\n#list(\n  marker: none,\n  body-indent: 0pt,\n  spacing: 0.65em,\n");
+        let mut out = format!("{lead}#mdtasklist(nested: {nested}, tight: {tight},\n");
         for item in items {
             match item.task {
                 Some(checked) => {
@@ -898,24 +1010,26 @@ fn render_list(kind: &mut ListKind, items: Vec<ListItem>) -> String {
                 }
             }
         }
-        out.push_str(");\n\n");
+        out.push(')');
+        out.push_str(trail);
         out
     } else {
-        let mut out = String::new();
+        let mut out = match kind {
+            ListKind::Ordered(start) => {
+                let start_num = start.unwrap_or(1);
+                format!(
+                    "{lead}#mdenum({ordered_depth}, start: {start_num}, nested: {nested}, tight: {tight},\n"
+                )
+            }
+            ListKind::Bullet => {
+                format!("{lead}#mdlist({bullet_depth}, nested: {nested}, tight: {tight},\n")
+            }
+        };
         for item in items {
-            let marker = match kind {
-                ListKind::Ordered(None) => "+".to_string(),
-                ListKind::Ordered(Some(n)) => {
-                    let m = format!("{n}.");
-                    *n += 1;
-                    m
-                }
-                ListKind::Bullet => "-".to_string(),
-            };
-            let content = item.content.replace('\n', "\n  ");
-            out.push_str(&format!("{marker} {content}\n"));
+            out.push_str(&format!("  [{}],\n", item.content));
         }
-        out.push('\n');
+        out.push(')');
+        out.push_str(trail);
         out
     }
 }
@@ -1299,10 +1413,28 @@ mod tests {
         let md = "First[^a] and again[^a], then second[^b], plus missing[^c].\n\n\
                   [^b]: Second note.\n[^a]: First note.\n";
         let out = convert(md);
-        assert_eq!(out.matches("#link(<md-fn-1>)[#super[#\"1\";]];").count(), 2);
-        assert_eq!(out.matches("#link(<md-fn-2>)[#super[#\"2\";]];").count(), 1);
-        assert!(out.contains("#mdfootnote(1)[#\"First note.\";]<md-fn-1>"));
-        assert!(out.contains("#mdfootnote(2)[#\"Second note.\";]<md-fn-2>"));
+        assert_eq!(out.matches("#mdfnref(<md-fn-1>, 1);").count(), 2);
+        assert_eq!(out.matches("#mdfnref(<md-fn-2>, 2);").count(), 1);
+        assert!(out.contains("#mdfootnotes(\n"));
+        assert!(out.contains("[#metadata(none)<md-fn-1>#\"First note.\";],"));
+        assert!(out.contains("[#metadata(none)<md-fn-2>#\"Second note.\";],"));
+        assert!(!out.contains("<md-fn-3>"));
+    }
+
+    #[test]
+    fn ignores_unused_footnote_chains_and_handles_cycles_and_early_defs() {
+        let md = "[^a]: Defined early, references [^b].\n\
+                  [^b]: Loops back to [^a].\n\
+                  [^unused]: Never referenced, points to [^ghost].\n\
+                  [^ghost]: Should not appear.\n\n\
+                  Body references [^a].\n";
+        let out = convert(md);
+        assert!(out.contains("Body references \";#mdfnref(<md-fn-1>, 1);"));
+        assert!(out.contains("[#metadata(none)<md-fn-1>#\"Defined early, references \";#mdfnref(<md-fn-2>, 2);#\".\";],"));
+        assert!(out.contains(
+            "[#metadata(none)<md-fn-2>#\"Loops back to \";#mdfnref(<md-fn-1>, 1);#\".\";],"
+        ));
+        assert!(!out.contains("Should not appear"));
         assert!(!out.contains("<md-fn-3>"));
     }
 
@@ -1310,11 +1442,23 @@ mod tests {
     fn renders_task_lists_without_double_bullets() {
         let md = "- [x] Done\n- [ ] Todo\n";
         let out = convert(md);
-        assert!(out.contains("marker: none"));
+        assert!(out.contains("#mdtasklist(nested: false, tight: true,"));
         assert!(out.contains("#taskitem(true)[#\"Done\";]"));
         assert!(out.contains("#taskitem(false)[#\"Todo\";]"));
         assert!(!out.contains('☑'));
         assert!(!out.contains('☐'));
+    }
+
+    #[test]
+    fn tracks_nested_list_and_enum_depths_and_tightness() {
+        let md = "1. Outer\n   - Bullet 0\n     1. Inner ordered\n        - Bullet 1\n\n\
+                  - Loose one\n\n- Loose two\n";
+        let out = convert(md);
+        assert!(out.contains("#mdenum(0, start: 1, nested: false, tight: true,"));
+        assert!(out.contains("#mdlist(0, nested: true, tight: true,"));
+        assert!(out.contains("#mdenum(1, start: 1, nested: true, tight: true,"));
+        assert!(out.contains("#mdlist(1, nested: true, tight: true,"));
+        assert!(out.contains("#mdlist(0, nested: false, tight: false,"));
     }
 
     #[test]

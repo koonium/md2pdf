@@ -1,8 +1,7 @@
 #set page(width: 210mm, height: auto, margin: (x: 18mm, y: 18mm))
 
 #let sans-fonts = (
-  "Inter",
-  "Inter 18pt",
+  "IBM Plex Sans",
   "Liberation Sans",
   "DejaVu Sans",
   "Segoe UI",
@@ -17,7 +16,6 @@
   "Libertinus Serif",
 )
 #let mono-fonts = (
-  "JetBrains Mono",
   "IBM Plex Mono",
   "DejaVu Sans Mono",
   "Segoe UI Emoji",
@@ -36,23 +34,81 @@
   spacing: 1.35em,
 )
 
-#set list(indent: 6pt, body-indent: 6pt, spacing: 1.05em)
-#set enum(indent: 6pt, body-indent: 6pt, spacing: 1.05em)
-#show list: set block(above: 0.9em, below: 1.35em)
-#show enum: set block(above: 0.9em, below: 1.35em)
+// Lists and ordered enums
+// Unordered markers use Typst's default progression (•, ‣, –)
+#let mdlist-markers = ([•], [‣], [–])
+
+#let mdlist(level, nested: false, tight: true, ..items) = {
+  let body = list(
+    tight: tight,
+    marker: mdlist-markers.at(calc.rem(level, mdlist-markers.len())),
+    indent: if nested { 0pt } else { 4pt },
+    body-indent: 6.5pt,
+    spacing: if tight { 0.72em } else { 1.05em },
+    ..items.pos(),
+  )
+  block(
+    above: if nested { 0.55em } else { 0.85em },
+    below: if nested { 0.35em } else { 1.15em },
+    body,
+  )
+}
+
+#let mdenum(level, start: 1, nested: false, tight: true, ..items) = {
+  let fmt = if start == 0 or calc.rem(level, 3) == 0 {
+    "1."
+  } else if calc.rem(level, 3) == 1 {
+    "a."
+  } else {
+    "i."
+  }
+  let body = enum(
+    tight: tight,
+    start: start,
+    indent: if nested { 0pt } else { 4pt },
+    body-indent: 6.5pt,
+    spacing: if tight { 0.72em } else { 1.05em },
+    number-align: end + top,
+    numbering: n => text(
+      fill: rgb("#475569"),
+      features: (tnum: 1),
+      if n == 0 { "0." } else { numbering(fmt, n) },
+    ),
+    ..items.pos(),
+  )
+  block(
+    above: if nested { 0.55em } else { 0.85em },
+    below: if nested { 0.35em } else { 1.15em },
+    body,
+  )
+}
+
+// Fallback styling if any bare list/enum is emitted directly
+#set list(
+  indent: 4pt,
+  body-indent: 6.5pt,
+  spacing: 0.72em,
+  marker: mdlist-markers,
+)
+#set enum(
+  indent: 4pt,
+  body-indent: 6.5pt,
+  spacing: 0.72em,
+  number-align: end + top,
+  numbering: n => text(fill: rgb("#475569"), features: (tnum: 1), numbering("1.", n)),
+)
 
 // Math typography (New Computer Modern Math is bundled in typst-assets)
 #show math.equation: set text(font: ("New Computer Modern Math", "Libertinus Math"))
 #show math.equation.where(block: true): set block(above: 10pt, below: 12pt)
 
-// Headings — Major Second (1.125, 9:8) print scale anchored on 9.8pt Inter body:
+// Headings — Major Second (1.125, 9:8) print scale anchored on 9.8pt IBM Plex Sans body:
 // H1 15.7pt (r^4) -> H2 12.4pt (r^2) -> H3 11.0pt (r^1)
 // -> H4 9.8pt (r^0) -> H5 9.2pt (r^-0.5) -> H6 8.7pt (r^-1)
 #show heading: set par(leading: 0.48em)
 
 #show heading.where(level: 1): it => block(
   width: 100%,
-  sticky: true,
   above: 18pt,
   below: 12pt,
   stroke: (bottom: 1.25pt + rgb("#1e293b")),
@@ -65,7 +121,6 @@
 
 #show heading.where(level: 2): it => block(
   width: 100%,
-  sticky: true,
   above: 19pt,
   below: 9pt,
   stroke: (bottom: 0.6pt + rgb("#cbd5e1")),
@@ -75,7 +130,6 @@
 
 #show heading.where(level: 3): it => block(
   width: 100%,
-  sticky: true,
   above: 15pt,
   below: 6.5pt,
   text(size: 11.0pt, weight: "semibold", tracking: -0.006em, fill: rgb("#111827"), it.body),
@@ -83,7 +137,6 @@
 
 #show heading.where(level: 4): it => block(
   width: 100%,
-  sticky: true,
   above: 13pt,
   below: 5.5pt,
   text(size: 9.8pt, weight: "semibold", fill: rgb("#1e293b"), it.body),
@@ -91,7 +144,6 @@
 
 #show heading.where(level: 5): it => block(
   width: 100%,
-  sticky: true,
   above: 11pt,
   below: 5pt,
   text(size: 9.2pt, weight: "semibold", tracking: 0.01em, fill: rgb("#475569"), it.body),
@@ -99,16 +151,15 @@
 
 #show heading.where(level: 6): it => block(
   width: 100%,
-  sticky: true,
   above: 10pt,
   below: 4.5pt,
   text(size: 8.7pt, weight: "semibold", tracking: 0.015em, fill: rgb("#64748b"), it.body),
 )
 
-// Inline code inside headings (resets display tracking, matches Inter x-height)
+// Inline code inside headings (resets display tracking, matches IBM Plex Sans x-height)
 #let hcode(s) = text(
   font: mono-fonts,
-  size: 0.88em,
+  size: 0.92em,
   tracking: 0em,
   ligatures: false,
   features: (calt: 0),
@@ -121,11 +172,11 @@
     fill: rgb("#f1f5f9"),
     radius: 2.5pt,
     extent: 1.5pt,
-    top-edge: 0.90em,
+    top-edge: 0.88em,
     bottom-edge: -0.24em,
     text(
       font: mono-fonts,
-      size: 0.86em,
+      size: 0.90em,
       fill: rgb("#0f172a"),
       ligatures: false,
       features: (calt: 0),
@@ -259,51 +310,67 @@
   )
 }
 
-// Vector task-list checkboxes (crisp in any font, no double bullets)
+// Vector task-list checkboxes (crisp in any font, optically centered on IBM Plex cap-height 0.698em)
 #let taskbox(checked) = {
   if checked {
     box(
-      width: 9pt,
-      height: 9pt,
-      radius: 2pt,
+      width: 0.76em,
+      height: 0.76em,
+      radius: 0.17em,
       fill: rgb("#2563eb"),
-      stroke: 0.8pt + rgb("#2563eb"),
+      stroke: 0.85pt + rgb("#2563eb"),
       place(
         top + left,
         curve(
-          stroke: (paint: white, thickness: 1.35pt, cap: "round", join: "round"),
-          curve.move((2.0pt, 4.8pt)),
-          curve.line((3.8pt, 6.6pt)),
-          curve.line((7.1pt, 2.6pt)),
+          stroke: (paint: white, thickness: 1.25pt, cap: "round", join: "round"),
+          curve.move((0.17em, 0.41em)),
+          curve.line((0.33em, 0.57em)),
+          curve.line((0.60em, 0.22em)),
         ),
       ),
     )
   } else {
     box(
-      width: 9pt,
-      height: 9pt,
-      radius: 2pt,
+      width: 0.76em,
+      height: 0.76em,
+      radius: 0.17em,
       fill: white,
-      stroke: 0.9pt + rgb("#94a3b8"),
+      stroke: 0.85pt + rgb("#94a3b8"),
     )
   }
 }
 
 #let taskitem(checked, body) = grid(
-  columns: (auto, 1fr),
-  column-gutter: 6pt,
-  align: (top, top),
-  box(inset: (top: 1.6pt), taskbox(checked)),
+  columns: (0.76em, 1fr),
+  column-gutter: 6.5pt,
+  align: (left + top, left + top),
+  move(dy: -0.25pt, taskbox(checked)),
   body,
 )
 
 #let taskplain(body) = grid(
-  columns: (auto, 1fr),
-  column-gutter: 6pt,
-  align: (top, top),
-  box(width: 9pt, align(center, text(fill: rgb("#4b5563"), "•"))),
+  columns: (0.76em, 1fr),
+  column-gutter: 6.5pt,
+  align: (center + top, left + top),
+  [•],
   body,
 )
+
+#let mdtasklist(nested: false, tight: true, ..items) = {
+  let body = list(
+    tight: tight,
+    marker: none,
+    indent: if nested { 0pt } else { 4pt },
+    body-indent: 0pt,
+    spacing: if tight { 0.72em } else { 1.05em },
+    ..items.pos(),
+  )
+  block(
+    above: if nested { 0.55em } else { 0.85em },
+    below: if nested { 0.35em } else { 1.15em },
+    body,
+  )
+}
 
 // Horizontal rules
 #let mdrule() = block(
@@ -312,29 +379,52 @@
   line(length: 100%, stroke: 0.85pt + rgb("#cbd5e1")),
 )
 
-// Footnotes section
-#let mdfootnotes-sep() = block(
-  above: 20pt,
-  below: 9pt,
-  line(length: 100%, stroke: 0.75pt + rgb("#d1d5db")),
-)
+#let link-color = rgb("#1d4ed8")
 
-#let mdfootnote(num, body) = block(
-  width: 100%,
-  above: 6pt,
-  below: 6pt,
-  {
-    set par(leading: 0.58em, spacing: 0.7em)
-    text(
-      size: 8.6pt,
-      fill: rgb("#4b5563"),
-      grid(
-        columns: (auto, 1fr),
-        column-gutter: 6pt,
-        align: (top, top),
-        text(weight: "semibold", fill: rgb("#374151"), str(num) + "."),
-        body,
+// Inline footnote reference — raised superscript in shared accent color
+// Uses IBM Plex Sans native OpenType `sups` glyphs with 66% / -0.30em fallback for custom fonts
+#let mdfnref(target, num) = {
+  sym.wj
+  box(
+    h(0.04em)
+      + link(
+        target,
+        text(
+          fill: link-color,
+          style: "normal",
+          tracking: 0em,
+          super(typographic: true, size: 0.66em, baseline: -0.30em, str(num)),
+        ),
       ),
+  )
+}
+
+// Footnotes section — anchored on Major Second r^-1.5 (8.2pt, 83.7% of 9.8pt body)
+// Uses IBM Plex Sans native OpenType `sups` glyphs (with 66% / -0.30em fallback) in the exact
+// same accent color as inline references, while native #enum locks markers to line 1's exact
+// baseline even with inline code/math and multi-paragraph items, with proportional rhythm:
+// wrapped lines (0.55em) < intra-footnote paragraphs (0.75em) < separate footnotes (1.05em)
+#let mdfootnotes(..items) = block(
+  width: 100%,
+  above: 18pt,
+  below: 0pt,
+  {
+    block(above: 0pt, below: 9pt, line(length: 35%, stroke: 0.65pt + rgb("#cbd5e1")))
+    set text(size: 8.2pt, fill: rgb("#4b5563"))
+    set par(leading: 0.55em, spacing: 0.75em)
+    enum(
+      tight: false,
+      indent: 0pt,
+      body-indent: 0.35em,
+      spacing: 1.05em,
+      number-align: end + top,
+      numbering: n => text(
+        fill: link-color,
+        style: "normal",
+        overhang: false,
+        super(typographic: true, size: 0.66em, baseline: -0.30em, str(n)),
+      ),
+      ..items.pos(),
     )
   },
 )
@@ -377,4 +467,4 @@
 }
 
 // Links
-#show link: set text(fill: rgb("#1d4ed8"))
+#show link: set text(fill: link-color)
