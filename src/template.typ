@@ -240,7 +240,9 @@
   width: 100%,
   radius: 4pt,
   clip: true,
-  stroke: 0.75pt + rgb("#e2e8f0"),
+  fill: rgb("#334155"),
+  stroke: (left: none, rest: 0.75pt + rgb("#e2e8f0")),
+  inset: (left: 3pt),
   above: 10pt,
   below: 13pt,
   {
@@ -249,7 +251,7 @@
         width: 100%,
         fill: rgb("#f1f5f9"),
         stroke: (bottom: 0.65pt + rgb("#e2e8f0")),
-        inset: (left: 9pt, right: 11pt, y: 5pt),
+        inset: (left: 10pt, right: 11pt, y: 5pt),
         above: 0pt,
         below: 0pt,
         align(
@@ -268,17 +270,10 @@
     block(
       width: 100%,
       fill: rgb("#f8fafc"),
-      inset: (left: 10pt, right: 11pt, y: 8.5pt),
+      inset: (left: 10pt, right: 11pt, y: 9pt),
       above: 0pt,
       below: 0pt,
-      block(
-        width: 100%,
-        stroke: (left: (paint: rgb("#334155"), thickness: 2.2pt, cap: "round")),
-        inset: (left: 9pt, y: 1pt),
-        above: 0pt,
-        below: 0pt,
-        raw(body, block: true, lang: lang),
-      ),
+      raw(body, block: true, lang: lang),
     )
   },
 )
