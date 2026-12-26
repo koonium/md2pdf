@@ -1,3 +1,4 @@
+mod code_lang;
 mod latex_math;
 mod md_to_typst;
 
@@ -256,6 +257,10 @@ mod tests {
                   e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 | \
                   a<br>b<br />c |\n\n\
                   ```rust\nfn main() { println!(\"#typst $x$\"); }\n```\n\n\
+                  ```rs\nlet short_alias = 1;\n```\n\n\
+                  ```csharp\nvar cs = 1;\n```\n\n\
+                  ```ps1\nGet-Date\n```\n\n\
+                  ```txt\nplain text\n```\n\n\
                   ```unknownlang\nraw fallback content\n```\n\n\
                   H<sub>2</sub>O, E = mc<sup>2</sup>, <kbd>Ctrl+C</kbd>, bare https://example.com.\n\n\
                   Math: $x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$, $e^{i\\pi} + 1 = 0$, price $100 and $200.\n\n\

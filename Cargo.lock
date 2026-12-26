@@ -1496,6 +1496,7 @@ dependencies = [
  "pulldown-cmark",
  "typst-as-lib",
  "typst-assets",
+ "typst-library",
  "typst-pdf",
 ]
 

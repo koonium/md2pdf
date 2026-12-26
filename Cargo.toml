@@ -12,4 +12,5 @@ lopdf = "0.34"
 pulldown-cmark = "0.12"
 typst-as-lib = { version = "0.18", features = ["typst-kit-fonts"] }
 typst-assets = { version = "0.15", features = ["fonts"] }
+typst-library = "0.15"
 typst-pdf = "0.15"

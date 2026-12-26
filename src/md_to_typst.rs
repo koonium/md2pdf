@@ -4,6 +4,7 @@ use pulldown_cmark::{
     Alignment, BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
 };
 
+use crate::code_lang;
 use crate::latex_math::{latex_to_typst, looks_like_currency};
 
 enum ListKind {
@@ -260,12 +261,20 @@ pub fn convert(markdown: &str) -> String {
                         .map(|line| insert_soft_breaks(line, 60))
                         .collect::<Vec<_>>()
                         .join("\n");
-                    let rendered = match code_lang.take() {
-                        Some(lang) => format!(
-                            "\n#codeblock({}, lang: {});\n\n",
-                            typst_str(&wrappable),
-                            typst_str(&lang)
-                        ),
+                    let rendered = match code_lang.take().and_then(|raw| code_lang::resolve(&raw)) {
+                        Some(resolved) => match resolved.highlight {
+                            Some(hi) => format!(
+                                "\n#codeblock({}, lang: {}, label: {});\n\n",
+                                typst_str(&wrappable),
+                                typst_str(&hi),
+                                typst_str(&resolved.label),
+                            ),
+                            None => format!(
+                                "\n#codeblock({}, label: {});\n\n",
+                                typst_str(&wrappable),
+                                typst_str(&resolved.label),
+                            ),
+                        },
                         None => format!("\n#codeblock({});\n\n", typst_str(&wrappable)),
                     };
                     code_buf.clear();
@@ -1369,13 +1378,32 @@ mod tests {
     }
 
     #[test]
-    fn fenced_code_blocks_pass_language_tag() {
+    fn fenced_code_blocks_resolve_language_labels_and_omit_unknown() {
         let out = convert("```rust,ignore\nfn main() {}\n```\n");
-        assert!(out.contains("#codeblock(\"fn main() {}\", lang: \"rust\");"));
+        assert!(out.contains("#codeblock(\"fn main() {}\", lang: \"rs\", label: \"RUST\");"));
+
+        let short = convert("```py\nprint(1)\n```\n");
+        assert!(short.contains("#codeblock(\"print(1)\", lang: \"py\", label: \"PYTHON\");"));
+
+        let csharp = convert("```csharp\nvar x = 1;\n```\n");
+        assert!(csharp.contains("#codeblock(\"var x = 1;\", lang: \"cs\", label: \"C#\");"));
+
+        let pwsh = convert("```ps1\nGet-ChildItem\n```\n");
+        assert!(pwsh.contains("#codeblock(\"Get-ChildItem\", label: \"POWERSHELL\");"));
+        assert!(!pwsh.contains("lang:"));
 
         let plain = convert("```\nplain text\n```\n");
         assert!(plain.contains("#codeblock(\"plain text\");"));
         assert!(!plain.contains("lang:"));
+        assert!(!plain.contains("label:"));
+
+        let unknown = convert("```unknownlang\nfoo\n```\n");
+        assert!(unknown.contains("#codeblock(\"foo\");"));
+        assert!(!unknown.contains("label:"));
+
+        let txt = convert("```txt\nhello\n```\n");
+        assert!(txt.contains("#codeblock(\"hello\");"));
+        assert!(!txt.contains("label:"));
     }
 
     #[test]

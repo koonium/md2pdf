@@ -236,52 +236,63 @@
   }
 }
 
-#let codeblock(body, lang: none) = block(
+#let codeblock(body, lang: none, label: none) = block(
   width: 100%,
-  fill: rgb("#f8fafc"),
-  stroke: (left: 3pt + rgb("#334155"), rest: 0.75pt + rgb("#e2e8f0")),
   radius: 4pt,
-  inset: (
-    x: 11pt,
-    top: if lang != none { 6pt } else { 9pt },
-    bottom: 9pt,
-  ),
+  clip: true,
+  stroke: 0.75pt + rgb("#e2e8f0"),
   above: 10pt,
   below: 13pt,
   {
-    if lang != none {
+    if label != none {
       block(
         width: 100%,
+        fill: rgb("#f1f5f9"),
+        stroke: (bottom: 0.65pt + rgb("#e2e8f0")),
+        inset: (left: 9pt, right: 11pt, y: 5pt),
         above: 0pt,
-        below: 4pt,
+        below: 0pt,
         align(
-          right,
+          left,
           text(
             font: mono-fonts,
-            size: 6.8pt,
+            size: 6.9pt,
             weight: "semibold",
             tracking: 0.06em,
-            fill: rgb("#94a3b8"),
-            upper(lang),
+            fill: rgb("#64748b"),
+            label,
           ),
         ),
       )
     }
-    raw(body, block: true, lang: lang)
+    block(
+      width: 100%,
+      fill: rgb("#f8fafc"),
+      inset: (left: 10pt, right: 11pt, y: 8.5pt),
+      above: 0pt,
+      below: 0pt,
+      block(
+        width: 100%,
+        stroke: (left: (paint: rgb("#334155"), thickness: 2.2pt, cap: "round")),
+        inset: (left: 9pt, y: 1pt),
+        above: 0pt,
+        below: 0pt,
+        raw(body, block: true, lang: lang),
+      ),
+    )
   },
 )
 
-// Blockquotes (tighter inner block rhythm so nested quotes & lists don't leave trailing gaps)
+// Blockquotes (no background fill; clean continuous slate sidebar & calm muted prose)
 #let mdquote(body) = block(
   width: 100%,
-  fill: rgb("#f8fafc"),
-  stroke: (left: 3pt + rgb("#94a3b8")),
-  inset: (left: 11pt, right: 9pt, y: 7pt),
+  stroke: (left: 2.5pt + rgb("#94a3b8")),
+  inset: (left: 11pt, right: 4pt, y: 2pt),
   above: 9pt,
   below: 11pt,
   {
     set block(above: 6pt, below: 6pt)
-    text(fill: rgb("#374151"), body)
+    text(fill: rgb("#4b5563"), body)
   },
 )
 
@@ -374,9 +385,9 @@
 
 // Horizontal rules
 #let mdrule() = block(
-  above: 13pt,
-  below: 13pt,
-  line(length: 100%, stroke: 0.85pt + rgb("#cbd5e1")),
+  above: 15pt,
+  below: 15pt,
+  line(length: 100%, stroke: 0.75pt + rgb("#e2e8f0")),
 )
 
 #let link-color = rgb("#1d4ed8")
